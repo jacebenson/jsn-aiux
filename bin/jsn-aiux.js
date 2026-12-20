@@ -2,13 +2,15 @@
 import { parseArgs } from 'node:util';
 import { planDeploy } from '../src/bundle.js';
 import { deployViaJsn } from '../src/deploy.js';
+import { startDevServer } from '../src/dev.js';
 
 const USAGE = `jsn-aiux — AIUX / Web Components companion CLI for jsn
 
 Usage:
-  jsn-aiux deploy [dir] [options]
+  jsn-aiux dev [dir] [--port 3000]       Local preview server with live reload
+  jsn-aiux deploy [dir] [options]        Deploy to ServiceNow via jsn
 
-Options:
+Deploy Options:
   -t, --target <target>   uipage (default, PDI-safe), spwidget, or aiux
   -n, --name <name>       Target record name / endpoint
   -d, --description <str> Record description
@@ -24,6 +26,7 @@ const { values, positionals } = parseArgs({
     target: { type: 'string', short: 't', default: 'uipage' },
     name: { type: 'string', short: 'n' },
     description: { type: 'string', short: 'd' },
+    port: { type: 'string', short: 'p', default: '3000' },
     'dry-run': { type: 'boolean', default: false },
     json: { type: 'boolean', default: false },
     help: { type: 'boolean', short: 'h', default: false },
@@ -39,10 +42,18 @@ if (values.help || positionals.length === 0) {
 }
 
 const [cmd, dir = '.'] = positionals;
-if (cmd !== 'deploy') {
-  console.error(`Unknown command: ${cmd}\n\n${USAGE}`);
-  process.exit(1);
-}
+
+if (cmd === 'dev') {
+  try {
+    const port = Number(values.port) || 3000;
+    const { url, serveDir } = await startDevServer({ dir, port });
+    console.log(`jsn-aiux dev server running at ${url}`);
+    console.log(`Serving: ${serveDir} (live reload enabled, Ctrl+C to stop)`);
+  } catch (err) {
+    console.error(`Error: ${err.message}`);
+    process.exit(1);
+  }
+} else if (cmd === 'deploy') {
 
 try {
   const plan = planDeploy({
@@ -83,5 +94,9 @@ try {
   } else {
     console.error(`Error: ${err.message}`);
   }
+  process.exit(1);
+}
+} else {
+  console.error(`Unknown command: ${cmd}\n\n${USAGE}`);
   process.exit(1);
 }

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { resolveBundle, planDeploy } from '../src/bundle.js';
+import { startDevServer } from '../src/dev.js';
 
 function makeTempProject(files) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jsn-aiux-test-'));
@@ -39,5 +40,22 @@ describe('jsn-aiux bundle', () => {
     assert.equal(plan.name, 'my_app');
     assert.throws(() => planDeploy({ dir, target: 'bogus' }), /Invalid --target/);
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('startDevServer serves index.html with live-reload snippet', async () => {
+    const dir = makeTempProject({
+      'dist/index.html': '<html><body><aiux-arcade></aiux-arcade></body></html>',
+    });
+    const { server, url } = await startDevServer({ dir, port: 0 });
+    try {
+      const res = await fetch(url);
+      assert.equal(res.status, 200);
+      const body = await res.text();
+      assert.match(body, /<aiux-arcade><\/aiux-arcade>/);
+      assert.match(body, /\/__jsn_aiux_reload/);
+    } finally {
+      await new Promise((r) => server.close(r));
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

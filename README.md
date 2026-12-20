@@ -11,9 +11,13 @@ Build your Web Component / AIUX project once, then deploy it to whichever target
 ## Usage
 
 ```bash
+# Preview locally with live reload (http://localhost:3000)
+jsn-aiux dev ./my-app --port 3000
+
 # Preview the deployment plan
 jsn-aiux deploy ./my-app --target uipage --dry-run
 
 # Deploy to your active jsn instance (inherits jsn auth & guards)
 jsn-aiux deploy ./my-app --target uipage
+jsn-aiux deploy ./my-app --target spwidget
 ```
