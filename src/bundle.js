@@ -125,12 +125,27 @@ export function resolveBundle(dirPath) {
 }
 
 /**
- * Wrap Web Component JS in a Service Portal widget controller with a once-guard
- * so customElements.define() does not throw on SPA re-renders.
+ * Wrap modern ES6+/Web Component JS in a pure-ES5 Service Portal widget controller
+ * so ServiceNow's server-side ES5 parser never rejects modern syntax, while loading
+ * the UTF-8 bundle as a real <script type="module"> in the browser with a once-guard.
  */
 export function wrapForSpWidgetClientScript(name, js) {
   const guardKey = `__jsn_aiux_loaded_${sanitizeName(name)}`;
-  return `api.controller = function() {\n  if (window.${guardKey}) return;\n  window.${guardKey} = true;\n  (function() {\n${js}\n  })();\n};`;
+  const b64 = Buffer.from(String(js || ''), 'utf-8').toString('base64');
+  return [
+    'api.controller = function() {',
+    `  if (window.${guardKey}) return;`,
+    `  window.${guardKey} = true;`,
+    `  var bin = atob("${b64}");`,
+    '  var bytes = new Uint8Array(bin.length);',
+    '  for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);',
+    '  var code = new TextDecoder("utf-8").decode(bytes);',
+    '  var s = document.createElement("script");',
+    '  s.type = "module";',
+    '  s.textContent = code;',
+    '  document.head.appendChild(s);',
+    '};',
+  ].join('\n');
 }
 
 /**
