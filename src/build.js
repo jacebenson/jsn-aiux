@@ -134,7 +134,7 @@ export async function buildProject({ dir = '.', outDir, widget, page, write = tr
 
   const aiuxJson = discovery.aiuxJson || {};
   const title = aiuxJson.name || entry.targetName;
-  const linkTag = css ? '\\n<link rel="stylesheet" href="./app.css">' : '';
+  const linkTag = css ? '\n<link rel="stylesheet" href="./app.css">' : '';
   const indexHtml = `<!DOCTYPE html>
 <html lang="en">
 <head>

@@ -66,6 +66,8 @@ describe('Vite build pipeline', () => {
       const html = fs.readFileSync(path.join(dir, 'dist', 'index.html'), 'utf-8');
       assert.match(result.indexHtml, /<script type="module" src="\.\/app\.js"><\/script>/);
       assert.match(html, /<link rel="stylesheet" href="\.\/app\.css">/);
+      assert.doesNotMatch(html, /\\n<link/);
+      assert.match(html, /\n<link rel="stylesheet" href="\.\/app\.css">/);
       assert.doesNotMatch(html, /https?:\/\//);
       assert.match(html, /<title>Fixture App<\/title>/);
 
