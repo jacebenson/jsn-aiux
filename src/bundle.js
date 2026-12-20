@@ -49,6 +49,7 @@ export function resolveBundle(dirPath) {
   const rawHtml = fs.readFileSync(entryPath, 'utf-8');
   const inlinedAssets = [];
   const scriptChunks = [];
+  const cssChunks = [];
 
   let html = rawHtml.replace(
     /<link\b[^>]*rel=["']stylesheet["'][^>]*href=["']([^"']+)["'][^>]*\/?>/gi,
@@ -58,6 +59,7 @@ export function resolveBundle(dirPath) {
       if (!fs.existsSync(assetPath)) return match;
       const css = fs.readFileSync(assetPath, 'utf-8');
       inlinedAssets.push(path.relative(rootDir, assetPath));
+      cssChunks.push(css);
       return `<style>\n/*<![CDATA[*/\n${css}\n/*]]>*/\n</style>`;
     }
   );
@@ -79,6 +81,11 @@ export function resolveBundle(dirPath) {
   );
 
   const clientScript = scriptChunks.join('\n\n');
+  const styles = cssChunks.join('\n\n');
+
+  // Extract inner <body> HTML (without local scripts/styles) for Service Portal widget templates.
+  const bodyMatch = htmlWithoutLocalScripts.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i);
+  const bodyHtml = (bodyMatch ? bodyMatch[1] : htmlWithoutLocalScripts).trim();
 
   html = html.replace(
     /<script\b([^>]*)src=["']([^"']+)["']([^>]*)>\s*<\/script>/gi,
@@ -106,6 +113,8 @@ export function resolveBundle(dirPath) {
     entryPath,
     html,
     htmlWithoutLocalScripts,
+    bodyHtml,
+    styles,
     clientScript,
     inlinedAssets,
     hasAiuxJson: Boolean(aiuxJson),
@@ -113,6 +122,15 @@ export function resolveBundle(dirPath) {
     description,
     bytes: Buffer.byteLength(html, 'utf-8'),
   };
+}
+
+/**
+ * Wrap Web Component JS in a Service Portal widget controller with a once-guard
+ * so customElements.define() does not throw on SPA re-renders.
+ */
+export function wrapForSpWidgetClientScript(name, js) {
+  const guardKey = `__jsn_aiux_loaded_${sanitizeName(name)}`;
+  return `api.controller = function() {\n  if (window.${guardKey}) return;\n  window.${guardKey} = true;\n  (function() {\n${js}\n  })();\n};`;
 }
 
 /**

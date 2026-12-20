@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { wrapForJellyUiPage, escapeJellyJexl } from './bundle.js';
+import { wrapForJellyUiPage, escapeJellyJexl, wrapForSpWidgetClientScript } from './bundle.js';
 
 function runJsn(args) {
   try {
@@ -53,7 +53,13 @@ export function deployViaJsn(plan, extraJsnFlags = []) {
   const table = isSp ? 'sp_widget' : 'sys_ui_page';
   const keyField = isSp ? 'id' : 'name';
   const payload = isSp
-    ? { id: plan.name, name: plan.name, template: plan.bundle.html }
+    ? {
+        id: plan.name,
+        name: plan.description || plan.name,
+        template: `<div class="jsn-aiux-root">\n${plan.bundle.bodyHtml}\n</div>`,
+        css: plan.bundle.styles.replace(/\bbody\b/g, '.jsn-aiux-root'),
+        client_script: wrapForSpWidgetClientScript(plan.name, plan.bundle.clientScript),
+      }
     : {
         name: plan.name,
         description: plan.description,
