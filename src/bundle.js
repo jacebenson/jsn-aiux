@@ -176,13 +176,16 @@ export function escapeJellyJexl(code) {
 export function wrapForUiPageClientScript(name, js) {
   const guardKey = `__jsn_aiux_loaded_${sanitizeName(name)}`;
   const b64 = Buffer.from(String(js || ''), 'utf-8').toString('base64');
+  // Uses !== instead of < so the script contains zero XML-reserved characters (<, >, &)
+  // and works inline inside <j:jelly> on both direct=true and direct=false sys_ui_page.
   return [
     '(function() {',
     `  if (window.${guardKey}) return;`,
     `  window.${guardKey} = true;`,
     `  var bin = atob("${b64}");`,
     '  var bytes = new Uint8Array(bin.length);',
-    '  for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);',
+    '  var i = 0;',
+    '  while (i !== bin.length) { bytes[i] = bin.charCodeAt(i); i += 1; }',
     '  var code = new TextDecoder("utf-8").decode(bytes);',
     '  var s = document.createElement("script");',
     '  s.type = "module";',
