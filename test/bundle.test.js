@@ -17,7 +17,7 @@ function makeTempProject(files) {
 }
 
 describe('jsn-aiux bundle', () => {
-  it('inlines local CSS and JS assets from dist/index.html', () => {
+  it('inlines local CSS and JS assets from dist/index.html', async () => {
     const dir = makeTempProject({
       'aiux.json': JSON.stringify({ name: 'aiux-arcade', description: 'Arcade' }),
       'dist/index.html': '<html><head><link rel="stylesheet" href="./app.css"></head><body><aiux-arcade></aiux-arcade><script type="module" src="./app.js"></script></body></html>',
@@ -25,7 +25,7 @@ describe('jsn-aiux bundle', () => {
       'dist/app.js': 'console.log("</script>ok");',
     });
 
-    const bundle = resolveBundle(dir);
+    const bundle = await resolveBundle(dir);
     assert.equal(bundle.defaultName, 'aiux_arcade');
     assert.equal(bundle.hasAiuxJson, true);
     assert.equal(bundle.inlinedAssets.length, 2);
@@ -34,11 +34,11 @@ describe('jsn-aiux bundle', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it('validates target names in planDeploy', () => {
+  it('validates target names in planDeploy', async () => {
     const dir = makeTempProject({ 'index.html': '<h1>Hi</h1>' });
-    const plan = planDeploy({ dir, target: 'uipage', name: 'my-app' });
+    const plan = await planDeploy({ dir, target: 'uipage', name: 'my-app' });
     assert.equal(plan.name, 'my_app');
-    assert.throws(() => planDeploy({ dir, target: 'bogus' }), /Invalid --target/);
+    await assert.rejects(() => planDeploy({ dir, target: 'bogus' }), /Invalid --target/);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 

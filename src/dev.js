@@ -63,8 +63,8 @@ function evalServerDataViaJsn(spServerScript) {
   }
 }
 
-function renderLuxShellHtml(rootDir, parts, { kind, name }) {
-  const resolved = resolveLuxProject(rootDir, kind === 'page' ? { page: name } : { widget: name });
+async function renderLuxShellHtml(rootDir, parts, { kind, name }) {
+  const resolved = await resolveLuxProject(rootDir, kind === 'page' ? { page: name } : { widget: name });
   const initialData = resolved.hasServerScript ? evalServerDataViaJsn(resolved.serverScript) : {};
   const safeInitialDataJson = JSON.stringify(initialData).replace(/<\/script>/gi, '<\\/script>');
   const navItems = [
@@ -136,7 +136,7 @@ export function startDevServer({ dir = '.', port = 3000 }) {
   const serveDir = luxParts ? luxParts.srcDir : resolveServeDir(rootDir);
   const clients = new Set();
 
-  const server = http.createServer((req, res) => {
+  const server = http.createServer(async (req, res) => {
     const parsedUrl = new URL(req.url || '/', 'http://localhost');
     const urlPath = parsedUrl.pathname;
 
@@ -156,9 +156,9 @@ export function startDevServer({ dir = '.', port = 3000 }) {
       const currentParts = discoverLuxParts(rootDir) || luxParts;
       const widgetParam = parsedUrl.searchParams.get('widget');
       const pageParam = parsedUrl.searchParams.get('page');
-      const kind = pageParam ? 'page' : 'widget';
-      const name = pageParam || widgetParam || currentParts.widgets[0] || currentParts.pages[0];
-      const html = renderLuxShellHtml(rootDir, currentParts, { kind, name });
+      const kind = widgetParam ? 'widget' : (pageParam || currentParts.pages.length > 0 ? 'page' : 'widget');
+      const name = widgetParam || pageParam || (kind === 'page' ? (currentParts.pages.includes('home') ? 'home' : currentParts.pages[0]) : currentParts.widgets[0]);
+      const html = await renderLuxShellHtml(rootDir, currentParts, { kind, name });
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(html);
       return;

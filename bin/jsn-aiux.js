@@ -59,7 +59,7 @@ if (cmd === 'dev') {
 } else if (cmd === 'deploy') {
 
 try {
-  const plan = planDeploy({
+  const plan = await planDeploy({
     dir,
     target: values.target,
     name: values.name,

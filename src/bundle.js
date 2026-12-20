@@ -27,13 +27,13 @@ export function sanitizeName(raw) {
  * read aiux.json / package.json metadata, and inline local relative JS/CSS
  * into a self-contained HTML string.
  */
-export function resolveBundle(dirPath, options = {}) {
+export async function resolveBundle(dirPath, options = {}) {
   const rootDir = path.resolve(String(dirPath || '.'));
   if (!fs.existsSync(rootDir)) {
     throw new Error(`Directory not found: ${rootDir}`);
   }
 
-  const lux = resolveLuxProject(rootDir, options);
+  const lux = await resolveLuxProject(rootDir, options);
   if (lux) return lux;
 
   const aiuxJson = readJsonIfExists(path.join(rootDir, 'aiux.json'));
@@ -179,12 +179,12 @@ export function wrapForJellyUiPage(html) {
   return `<?xml version="1.0" encoding="utf-8" ?>\n<j:jelly trim="false" xmlns:j="jelly:core" xmlns:g="glide" xmlns:j2="null" xmlns:g2="null">\n${xmlSafe}\n</j:jelly>`;
 }
 
-export function planDeploy({ dir = '.', target = 'uipage', name, description, widget, page }) {
+export async function planDeploy({ dir = '.', target = 'uipage', name, description, widget, page }) {
   const normalizedTarget = String(target || 'uipage').toLowerCase();
   if (!VALID_TARGETS.includes(normalizedTarget)) {
     throw new Error(`Invalid --target "${target}". Expected one of: ${VALID_TARGETS.join(', ')}`);
   }
-  const bundle = resolveBundle(dir, { widget, page });
+  const bundle = await resolveBundle(dir, { widget, page });
   const resolvedName = sanitizeName(name || bundle.defaultName);
   if (!resolvedName) {
     throw new Error('Could not determine a valid --name (1-40 chars of letters, digits, _).');

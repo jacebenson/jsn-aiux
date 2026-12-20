@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import * as esbuild from 'esbuild';
 
 function readJsonIfExists(filePath) {
   if (!fs.existsSync(filePath)) return null;
@@ -18,7 +19,6 @@ export function convertServerScriptToSp(rawSource) {
   const src = String(rawSource || '').trim();
   if (!src) return '';
 
-  // Named or anonymous default function export
   const namedMatch = src.match(/export\s+default\s+function\s+([A-Za-z0-9_$]+)\s*\(/);
   if (namedMatch) {
     const fnName = namedMatch[1];
@@ -30,10 +30,85 @@ export function convertServerScriptToSp(rawSource) {
   return `(function() {\n${anon}\n  server(data, options, input);\n})();`;
 }
 
+const AIUX_SHIM_CORE = `
+import { LitElement } from 'lit';
+export class AIUXElement extends LitElement {
+  static properties = { data: { type: Object }, loaderData: { type: Object } };
+  createRenderRoot() { return this; }
+}
+export class AIUXWidgetElement extends AIUXElement {}
+const noopDec = () => (target) => target;
+export const decorators = {
+  name: noopDec,
+  description: noopDec,
+  bestFor: noopDec,
+  chatCompatible: noopDec,
+  category: noopDec,
+  server: noopDec,
+  discoverable: noopDec,
+  acl: noopDec,
+  global: noopDec,
+};
+`;
+
+const AIUX_SHIM_SERVICES = `
+export const i18n = { getMessage: (msg) => msg };
+export const navLayoutContext = {
+  _val: {},
+  get() { return this._val; },
+  set(v) { this._val = v; },
+};
+`;
+
+async function bundleLuxEntry(entryFile, rootDir) {
+  const hasLocalLit = fs.existsSync(path.join(rootDir, 'node_modules', 'lit'));
+
+  const aiuxShimPlugin = {
+    name: 'jsn-aiux-shim',
+    setup(build) {
+      build.onResolve({ filter: /^@servicenow\/aiux/ }, (args) => ({
+        path: args.path,
+        namespace: 'aiux-shim',
+      }));
+      build.onLoad({ filter: /.*/, namespace: 'aiux-shim' }, (args) => {
+        if (args.path.includes('components-core')) {
+          return { contents: AIUX_SHIM_CORE, loader: 'js', resolveDir: rootDir };
+        }
+        return { contents: AIUX_SHIM_SERVICES, loader: 'js', resolveDir: rootDir };
+      });
+      if (!hasLocalLit) {
+        build.onResolve({ filter: /^lit(\/.*)?$/ }, (args) => ({
+          path: args.path === 'lit' ? 'https://cdn.jsdelivr.net/npm/lit@3/+esm' : `https://cdn.jsdelivr.net/npm/lit@3/${args.path.slice(4)}/+esm`,
+          external: true,
+        }));
+      }
+    },
+  };
+
+  const result = await esbuild.build({
+    entryPoints: [entryFile],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    target: ['es2022'],
+    loader: { '.js': 'ts' },
+    tsconfigRaw: JSON.stringify({
+      compilerOptions: {
+        experimentalDecorators: true,
+        useDefineForClassFields: false,
+      },
+    }),
+    plugins: [aiuxShimPlugin],
+    absWorkingDir: rootDir,
+  });
+
+  return result.outputFiles[0].text;
+}
+
 /**
  * Discover a Lux Lab (`src/lux`) project and resolve a widget or page entry.
  */
-export function resolveLuxProject(dirPath, { widget, page } = {}) {
+export async function resolveLuxProject(dirPath, { widget, page } = {}) {
   const rootDir = path.resolve(String(dirPath || '.'));
   const aiuxJson = readJsonIfExists(path.join(rootDir, 'aiux.json'));
   const nowConfig = readJsonIfExists(path.join(rootDir, 'now.config.json'));
@@ -54,24 +129,24 @@ export function resolveLuxProject(dirPath, { widget, page } = {}) {
 
   if (!widgets.length && !pages.length) return null;
 
+  const landingPage = String(aiuxJson?.landing || '').replace(/^\/+/, '');
   let kind;
   let targetName;
   let entryFile;
   let serverScriptFile = null;
 
-  if (widget || (!page && widgets.length > 0)) {
-    const chosen = widget || widgets[0];
-    const candidate = path.join(widgetsDir, chosen, 'index.js');
+  if (widget) {
+    const candidate = path.join(widgetsDir, widget, 'index.js');
     if (!fs.existsSync(candidate)) {
-      throw new Error(`Lux widget "${chosen}" not found in ${widgetsDir}. Available: ${widgets.join(', ') || 'none'}`);
+      throw new Error(`Lux widget "${widget}" not found in ${widgetsDir}. Available: ${widgets.join(', ') || 'none'}`);
     }
     kind = 'widget';
-    targetName = chosen;
+    targetName = widget;
     entryFile = candidate;
-    const srv = path.join(widgetsDir, chosen, 'server-script.js');
+    const srv = path.join(widgetsDir, widget, 'server-script.js');
     if (fs.existsSync(srv)) serverScriptFile = srv;
-  } else {
-    const chosen = page || pages[0];
+  } else if (page || (pages.length > 0 && (landingPage && pages.includes(landingPage) ? true : !widgets.length))) {
+    const chosen = page || (pages.includes(landingPage) ? landingPage : pages[0]);
     const candidate = path.join(pagesDir, chosen, 'page.js');
     if (!fs.existsSync(candidate)) {
       throw new Error(`Lux page "${chosen}" not found in ${pagesDir}. Available: ${pages.join(', ') || 'none'}`);
@@ -79,6 +154,13 @@ export function resolveLuxProject(dirPath, { widget, page } = {}) {
     kind = 'page';
     targetName = chosen;
     entryFile = candidate;
+  } else {
+    const chosen = widgets[0];
+    kind = 'widget';
+    targetName = chosen;
+    entryFile = path.join(widgetsDir, chosen, 'index.js');
+    const srv = path.join(widgetsDir, chosen, 'server-script.js');
+    if (fs.existsSync(srv)) serverScriptFile = srv;
   }
 
   const rawClient = fs.readFileSync(entryFile, 'utf-8');
@@ -87,32 +169,7 @@ export function resolveLuxProject(dirPath, { widget, page } = {}) {
   const tagMatch = rawClient.match(/@customElement\(\s*['"]([^'"]+)['"]\s*\)/);
   const tagName = tagMatch ? tagMatch[1] : `jsn-lux-${targetName.replace(/[^a-z0-9-]+/gi, '-').toLowerCase()}`;
 
-  const classMatch = rawClient.match(/export\s+default\s+class\s+([A-Za-z0-9_$]+)/);
-  const className = classMatch ? classMatch[1] : 'LuxComponent';
-
-  // Strip @servicenow/aiux + lit/decorators imports and TC39 decorators so the component
-  // runs directly in modern browsers using Lit from ESM + lightweight AIUX shims.
-  const stripped = rawClient
-    .replace(/^\s*import\s+[\s\S]*?from\s+['"](?:lit|lit\/decorators\.js|@servicenow\/aiux[^'"]*)['"];?\s*$/gm, '')
-    .replace(/^\s*const\s*\{[\s\S]*?\}\s*=\s*decorators;\s*$/gm, '')
-    .replace(/^\s*@[A-Za-z0-9_$]+\([^)]*\)\s*$/gm, '')
-    .replace(/export\s+default\s+class\s+/, 'class ');
-
-  const browserModule = `import { LitElement, html, css } from 'https://cdn.jsdelivr.net/npm/lit@3/+esm';
-
-class AIUXElement extends LitElement {
-  static properties = { data: { type: Object } };
-  createRenderRoot() { return this; }
-}
-class AIUXWidgetElement extends AIUXElement {}
-const i18n = { getMessage: (msg) => msg };
-
-${stripped}
-
-if (!customElements.get('${tagName}')) {
-  customElements.define('${tagName}', ${className});
-}
-`;
+  const browserModule = await bundleLuxEntry(entryFile, rootDir);
 
   const bodyHtml = `<${tagName}></${tagName}>`;
 
@@ -123,18 +180,14 @@ if (!customElements.get('${tagName}')) {
     const cssFiles = fs
       .readdirSync(distClientDir)
       .filter((f) => /^app-(head|tailwind)-.+\.css$/i.test(f))
-      .sort(); // app-head-* before app-tailwind-*
+      .sort();
     for (const file of cssFiles) {
       compiledCssParts.push(fs.readFileSync(path.join(distClientDir, file), 'utf-8'));
     }
   }
 
   const fallbackStyles = `:root { --surface: #ffffff; --text-primary: #111827; --text-tertiary: #6b7280; }
-body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #f8fafc; color: var(--text-primary); }
-.flex { display: flex; } .flex-col { flex-direction: column; } .items-center { align-items: center; }
-.gap-4 { gap: 1rem; } .p-8 { padding: 2rem; } .text-center { text-align: center; }
-.text-4xl { font-size: 2.25rem; line-height: 2.5rem; } .font-bold { font-weight: 700; }
-.text-sm { font-size: 0.875rem; } .text-text-primary { color: var(--text-primary); } .text-text-tertiary { color: var(--text-tertiary); }`;
+body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #f8fafc; color: var(--text-primary); }`;
 
   const styles = compiledCssParts.length > 0 ? compiledCssParts.join('\n') : fallbackStyles;
 

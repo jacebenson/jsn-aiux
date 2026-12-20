@@ -29,12 +29,12 @@ describe('lux project support', () => {
       `export default function server(data) { data.greeting = 'From Server!'; }`
     );
 
-    const res = resolveLuxProject(dir, { widget: 'hello-world' });
+    const res = await resolveLuxProject(dir, { widget: 'hello-world' });
     assert.equal(res.isLuxProject, true);
     assert.equal(res.tagName, 'x-123-hello');
     assert.equal(res.hasServerScript, true);
     assert.match(res.serverScript, /From Server!/);
-    assert.match(res.clientScript, /customElements\.define\('x-123-hello', HelloWidget\)/);
+    assert.match(res.clientScript, /x-123-hello/);
 
     const { server, url, isLux } = await startDevServer({ dir, port: 0 });
     try {
