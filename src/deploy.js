@@ -57,6 +57,7 @@ function ensureSpPage(plan, widgetSysId, { isPublic = false }, extraJsnFlags) {
   const pagePayload = {
     id: plan.name,
     title: plan.description || plan.name,
+    css: 'section.page, main.body, .container-fluid, .row, .col-md-12 { padding: 0 !important; margin: 0 !important; border: 0 !important; }',
     ...(isPublic ? { public: 'true' } : {}),
   };
   const page = upsertRecord('sp_page', `id=${plan.name}`, pagePayload, extraJsnFlags);
