@@ -135,7 +135,13 @@ async function renderLuxShellHtml(rootDir, parts, { kind, name }) {
   <script type="module">
 ${resolved.clientScript}
     const el = document.querySelector('${resolved.tagName}');
-    if (el) el.data = ${safeInitialDataJson};
+    if (el) {
+      el.data = ${safeInitialDataJson};
+      if (typeof el.constructor?.loader === 'function') {
+        const query = Object.fromEntries(new URLSearchParams(window.location.search).entries());
+        el.constructor.loader({ query }).then((ld) => { el.loaderData = ld; }).catch(() => {});
+      }
+    }
   </script>
   ${LIVE_RELOAD_SNIPPET}
 </body>

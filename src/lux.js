@@ -55,6 +55,7 @@ export const aiuxFetch = (...args) => fetch(...args);
 `;
 
 const AIUX_SHIM_SERVICES = `
+import { LitElement, html } from 'lit';
 export const i18n = { getMessage: (msg) => msg };
 export const navLayoutContext = {
   _val: {},
@@ -63,9 +64,115 @@ export const navLayoutContext = {
 };
 export const navigate = (path) => { window.location.href = path; };
 export const getGlobalRouter = () => ({ navigate });
+
 export class ListDataManager {
-  constructor() { this.records = []; }
-  async fetch() { return { records: [], total: 0 }; }
+  static async fetch({ table = 'incident', query = '', limit = 20 } = {}) {
+    const params = new URLSearchParams({
+      sysparm_display_value: 'all',
+      sysparm_limit: String(limit),
+    });
+    if (query) params.set('sysparm_query', query);
+    const res = await fetch('/api/now/table/' + encodeURIComponent(table) + '?' + params.toString());
+    if (!res.ok) return { records: [], total: 0 };
+    const json = await res.json();
+    const records = Array.isArray(json?.result) ? json.result : [];
+    return { records, total: records.length };
+  }
+}
+
+class AiuxListConnected extends LitElement {
+  static properties = {
+    table: { type: String },
+    query: { type: String },
+    data: { type: Object },
+    listOptions: { type: Object },
+    _records: { type: Array, state: true },
+    _loading: { type: Boolean, state: true },
+    _search: { type: String, state: true },
+  };
+  createRenderRoot() { return this; }
+  constructor() {
+    super();
+    this.table = 'incident';
+    this.query = 'active=true';
+    this._records = [];
+    this._loading = false;
+    this._search = '';
+  }
+  async connectedCallback() {
+    super.connectedCallback();
+    if (this.data?.records?.length) {
+      this._records = this.data.records;
+    } else {
+      await this._load();
+    }
+  }
+  async _load() {
+    this._loading = true;
+    const res = await ListDataManager.fetch({ table: this.table, query: this.query }).catch(() => ({ records: [] }));
+    this._records = res.records || [];
+    this._loading = false;
+  }
+  _val(rec, field) {
+    const f = rec?.[field];
+    if (f && typeof f === 'object') return f.display_value ?? f.value ?? '';
+    return f ?? '';
+  }
+  render() {
+    const heading = this.listOptions?.heading || this.table;
+    const q = this._search.toLowerCase();
+    const rows = this._records.filter((r) => {
+      if (!q) return true;
+      return (this._val(r, 'number') + ' ' + this._val(r, 'short_description')).toLowerCase().includes(q);
+    });
+    return html\`
+      <div style="display:flex;flex-direction:column;gap:12px;">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <strong style="font-size:16px;">\${heading}</strong>
+            <span style="font-size:12px;padding:2px 8px;border-radius:999px;background:#e5e7eb;color:#374151;">\${rows.length}</span>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <input type="search" placeholder="Filter..." .value=\${this._search} @input=\${(e) => { this._search = e.target.value; }} style="padding:6px 10px;border:1px solid #d1d5db;border-radius:8px;font-size:13px;" />
+            <button @click=\${() => this._load()} style="padding:6px 12px;border:1px solid #d1d5db;border-radius:8px;background:#fff;cursor:pointer;font-size:13px;">↻ Refresh</button>
+          </div>
+        </div>
+        \${this._loading
+          ? html\`<div style="padding:20px;color:#6b7280;font-size:14px;">Loading \${this.table} records...</div>\`
+          : rows.length === 0
+            ? html\`<div style="padding:20px;color:#6b7280;font-size:14px;">No records found.</div>\`
+            : html\`
+                <div style="overflow-x:auto;border:1px solid #e5e7eb;border-radius:10px;">
+                  <table style="width:100%;border-collapse:collapse;font-size:13px;text-align:left;">
+                    <thead>
+                      <tr style="background:#f9fafb;border-bottom:1px solid #e5e7eb;color:#4b5563;">
+                        <th style="padding:10px 12px;">Number</th>
+                        <th style="padding:10px 12px;">Short description</th>
+                        <th style="padding:10px 12px;">State</th>
+                        <th style="padding:10px 12px;">Priority</th>
+                        <th style="padding:10px 12px;">Updated</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      \${rows.map((r) => html\`
+                        <tr style="border-bottom:1px solid #f3f4f6;">
+                          <td style="padding:10px 12px;font-weight:600;white-space:nowrap;">\${this._val(r, 'number')}</td>
+                          <td style="padding:10px 12px;">\${this._val(r, 'short_description')}</td>
+                          <td style="padding:10px 12px;white-space:nowrap;">\${this._val(r, 'state')}</td>
+                          <td style="padding:10px 12px;white-space:nowrap;">\${this._val(r, 'priority')}</td>
+                          <td style="padding:10px 12px;white-space:nowrap;color:#6b7280;">\${this._val(r, 'sys_updated_on')}</td>
+                        </tr>
+                      \`)}
+                    </tbody>
+                  </table>
+                </div>
+              \`}
+      </div>
+    \`;
+  }
+}
+if (!customElements.get('aiux-list-connected')) {
+  customElements.define('aiux-list-connected', AiuxListConnected);
 }
 `;
 
