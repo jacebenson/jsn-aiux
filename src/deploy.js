@@ -133,13 +133,8 @@ export function deployViaJsn(plan, extraJsnFlags = [], options = {}) {
         name: plan.name,
         description: plan.description,
         direct: 'true',
-        html: wrapForJellyUiPage(
-          plan.bundle.htmlWithoutLocalScripts.replace(
-            /<\/body>/i,
-            `<script>\n${wrapForUiPageClientScript(plan.name, plan.bundle.clientScript)}\n</script>\n</body>`
-          )
-        ),
-        client_script: '',
+        html: wrapForJellyUiPage(plan.bundle.htmlWithoutLocalScripts),
+        client_script: wrapForUiPageClientScript(plan.name, plan.bundle.clientScript),
       };
 
   const { sys_id: sysId, action } = upsertRecord(table, `${keyField}=${plan.name}`, payload, extraJsnFlags);
