@@ -123,7 +123,7 @@ export function deployViaJsn(plan, extraJsnFlags = [], options = {}) {
         name: plan.description || plan.name,
         ...(options.isPublic ? { public: 'true' } : {}),
         template: `<div class="jsn-aiux-root">\n${plan.bundle.bodyHtml}\n</div>`,
-        css: plan.bundle.styles.replace(/\bbody\b/g, '.jsn-aiux-root'),
+        css: `${plan.bundle.styles.replace(/:root\b|\bbody\b/g, '.jsn-aiux-root')}\n.jsn-aiux-root h1, .jsn-aiux-root h2, .jsn-aiux-root h3, .jsn-aiux-root strong { color: inherit; }`,
         client_script: wrapForSpWidgetClientScript(plan.name, plan.bundle.clientScript),
       }
     : {
