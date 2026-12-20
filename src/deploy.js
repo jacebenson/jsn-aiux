@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { wrapForJellyUiPage, escapeJellyJexl, wrapForSpWidgetClientScript } from './bundle.js';
+import { wrapForJellyUiPage, wrapForUiPageClientScript, wrapForSpWidgetClientScript } from './bundle.js';
 
 function runJsn(args) {
   try {
@@ -134,7 +134,7 @@ export function deployViaJsn(plan, extraJsnFlags = [], options = {}) {
         description: plan.description,
         direct: 'true',
         html: wrapForJellyUiPage(plan.bundle.htmlWithoutLocalScripts),
-        client_script: escapeJellyJexl(plan.bundle.clientScript),
+        client_script: wrapForUiPageClientScript(plan.name, plan.bundle.clientScript),
       };
 
   const { sys_id: sysId, action } = upsertRecord(table, `${keyField}=${plan.name}`, payload, extraJsnFlags);

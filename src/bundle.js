@@ -170,6 +170,29 @@ export function escapeJellyJexl(code) {
 }
 
 /**
+ * Wrap modern ES6+/ESM Web Component JS in a pure-ES5 IIFE for sys_ui_page.client_script
+ * so Jelly/JEXL never mangles characters and the browser executes it as <script type="module">.
+ */
+export function wrapForUiPageClientScript(name, js) {
+  const guardKey = `__jsn_aiux_loaded_${sanitizeName(name)}`;
+  const b64 = Buffer.from(String(js || ''), 'utf-8').toString('base64');
+  return [
+    '(function() {',
+    `  if (window.${guardKey}) return;`,
+    `  window.${guardKey} = true;`,
+    `  var bin = atob("${b64}");`,
+    '  var bytes = new Uint8Array(bin.length);',
+    '  for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);',
+    '  var code = new TextDecoder("utf-8").decode(bytes);',
+    '  var s = document.createElement("script");',
+    '  s.type = "module";',
+    '  s.textContent = code;',
+    '  document.head.appendChild(s);',
+    '})();',
+  ].join('\n');
+}
+
+/**
  * Wrap HTML in a valid ServiceNow Jelly envelope for sys_ui_page (direct=true).
  */
 export function wrapForJellyUiPage(html) {
