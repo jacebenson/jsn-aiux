@@ -28,6 +28,7 @@ const { values, positionals } = parseArgs({
     description: { type: 'string', short: 'd' },
     port: { type: 'string', short: 'p', default: '3000' },
     'dry-run': { type: 'boolean', default: false },
+    public: { type: 'boolean', default: false },
     json: { type: 'boolean', default: false },
     help: { type: 'boolean', short: 'h', default: false },
     instance: { type: 'string' },
@@ -82,11 +83,12 @@ try {
   if (values['expect-scope']) extraFlags.push('--expect-scope', values['expect-scope']);
   if (values['expect-update-set']) extraFlags.push('--expect-update-set', values['expect-update-set']);
 
-  const result = deployViaJsn(plan, extraFlags);
+  const result = deployViaJsn(plan, extraFlags, { isPublic: values.public });
   if (values.json) {
     console.log(JSON.stringify(result, null, 2));
   } else {
-    console.log(`${result.action} ${result.table} "${result.name}" (${result.bytes} bytes, sys_id: ${result.sys_id})`);
+    const pageNote = result.sp_page ? ` → ${result.sp_page.path}` : '';
+    console.log(`${result.action} ${result.table} "${result.name}" (${result.bytes} bytes, sys_id: ${result.sys_id})${pageNote}`);
   }
 } catch (err) {
   if (values.json) {

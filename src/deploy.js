@@ -24,22 +24,87 @@ function runJsn(args) {
   }
 }
 
+function findOne(table, query, fields, extraJsnFlags) {
+  const res = runJsn([
+    'records', 'list',
+    '--table', table,
+    '--query', query,
+    '--fields', fields,
+    '--limit', '1',
+    ...extraJsnFlags,
+  ]);
+  const rows = res?.data?.records || res?.records || [];
+  return rows[0] || null;
+}
+
+function upsertRecord(table, query, payload, extraJsnFlags) {
+  const existing = findOne(table, query, 'sys_id', extraJsnFlags);
+  const method = existing?.sys_id ? 'PATCH' : 'POST';
+  const endpoint = existing?.sys_id
+    ? `/api/now/table/${table}/${existing.sys_id}`
+    : `/api/now/table/${table}`;
+  const res = runJsn([
+    'rest', endpoint,
+    '--method', method,
+    '--data', JSON.stringify(payload),
+    ...extraJsnFlags,
+  ]);
+  const sysId = res?.data?.result?.sys_id || res?.result?.sys_id || existing?.sys_id;
+  return { sys_id: sysId, action: existing?.sys_id ? 'updated' : 'created' };
+}
+
+function ensureSpPage(plan, widgetSysId, { isPublic = false }, extraJsnFlags) {
+  const pagePayload = {
+    id: plan.name,
+    title: plan.description || plan.name,
+    ...(isPublic ? { public: 'true' } : {}),
+  };
+  const page = upsertRecord('sp_page', `id=${plan.name}`, pagePayload, extraJsnFlags);
+
+  let container = findOne('sp_container', `sp_page=${page.sys_id}`, 'sys_id', extraJsnFlags);
+  if (!container) {
+    container = upsertRecord('sp_container', `sp_page=${page.sys_id}`, {
+      sp_page: page.sys_id,
+      order: '1',
+      width: 'container-fluid',
+    }, extraJsnFlags);
+  }
+
+  let row = findOne('sp_row', `sp_container=${container.sys_id}`, 'sys_id', extraJsnFlags);
+  if (!row) {
+    row = upsertRecord('sp_row', `sp_container=${container.sys_id}`, {
+      sp_container: container.sys_id,
+      order: '1',
+    }, extraJsnFlags);
+  }
+
+  let col = findOne('sp_column', `sp_row=${row.sys_id}`, 'sys_id', extraJsnFlags);
+  if (!col) {
+    col = upsertRecord('sp_column', `sp_row=${row.sys_id}`, {
+      sp_row: row.sys_id,
+      order: '1',
+      size: '12',
+    }, extraJsnFlags);
+  }
+
+  const inst = upsertRecord(
+    'sp_instance',
+    `sp_column=${col.sys_id}^sp_widget=${widgetSysId}`,
+    { sp_column: col.sys_id, sp_widget: widgetSysId, order: '1' },
+    extraJsnFlags
+  );
+
+  return { page_sys_id: page.sys_id, instance_sys_id: inst.sys_id, path: `/sp?id=${plan.name}` };
+}
+
 /**
  * Deploy a planned bundle by delegating Table API calls to `jsn` on $PATH,
  * inheriting jsn's active auth profile, instance URL, and write guards.
  */
-export function deployViaJsn(plan, extraJsnFlags = []) {
+export function deployViaJsn(plan, extraJsnFlags = [], options = {}) {
   if (plan.target === 'aiux') {
-    const check = runJsn([
-      'records', 'list',
-      '--table', 'sys_db_object',
-      '--query', 'name=sys_aix_experience',
-      '--fields', 'sys_id,name',
-      '--limit', '1',
-      ...extraJsnFlags,
-    ]);
-    const rows = check?.data?.records || check?.records || [];
-    if (!rows.length) {
+    const row = findOne('sys_db_object', 'name=sys_aix_experience', 'sys_id,name', extraJsnFlags);
+    if (!row) {
       throw new Error(
         'Target instance lacks sys_aix_experience (AIUX/Lux runtime requires Zurich P12+ / Australia P5+). Re-run with --target uipage or --target spwidget.'
       );
@@ -56,6 +121,7 @@ export function deployViaJsn(plan, extraJsnFlags = []) {
     ? {
         id: plan.name,
         name: plan.description || plan.name,
+        ...(options.isPublic ? { public: 'true' } : {}),
         template: `<div class="jsn-aiux-root">\n${plan.bundle.bodyHtml}\n</div>`,
         css: plan.bundle.styles.replace(/\bbody\b/g, '.jsn-aiux-root'),
         client_script: wrapForSpWidgetClientScript(plan.name, plan.bundle.clientScript),
@@ -68,37 +134,21 @@ export function deployViaJsn(plan, extraJsnFlags = []) {
         client_script: escapeJellyJexl(plan.bundle.clientScript),
       };
 
-  const existing = runJsn([
-    'records', 'list',
-    '--table', table,
-    '--query', `${keyField}=${plan.name}`,
-    '--fields', `sys_id,${keyField}`,
-    '--limit', '1',
-    ...extraJsnFlags,
-  ]);
-  const rows = existing?.data?.records || existing?.records || [];
-  const existingId = rows[0]?.sys_id;
+  const { sys_id: sysId, action } = upsertRecord(table, `${keyField}=${plan.name}`, payload, extraJsnFlags);
 
-  const method = existingId ? 'PATCH' : 'POST';
-  const endpoint = existingId
-    ? `/api/now/table/${table}/${existingId}`
-    : `/api/now/table/${table}`;
-
-  const res = runJsn([
-    'rest', endpoint,
-    '--method', method,
-    '--data', JSON.stringify(payload),
-    ...extraJsnFlags,
-  ]);
-
-  const sysId = res?.data?.result?.sys_id || res?.result?.sys_id || existingId;
-  return {
+  const result = {
     target: plan.target,
-    action: existingId ? 'updated' : 'created',
+    action,
     table,
     sys_id: sysId,
     name: plan.name,
     bytes: plan.bundle.bytes,
     inlined_assets: plan.bundle.inlinedAssets,
   };
+
+  if (isSp) {
+    result.sp_page = ensureSpPage(plan, sysId, { isPublic: options.isPublic }, extraJsnFlags);
+  }
+
+  return result;
 }
