@@ -99,11 +99,35 @@ const ALL_COLUMNS = [
   { key: 'number', label: 'Number' },
   { key: 'opened_at', label: 'Opened' },
   { key: 'short_description', label: 'Short description' },
-  { key: 'state', label: 'State' },
+  { key: 'caller_id', label: 'Caller' },
   { key: 'priority', label: 'Priority' },
+  { key: 'state', label: 'State' },
+  { key: 'category', label: 'Category' },
+  { key: 'assignment_group', label: 'Assignment group' },
   { key: 'assigned_to', label: 'Assigned to' },
   { key: 'sys_updated_on', label: 'Updated' },
+  { key: 'sys_updated_by', label: 'Updated by' },
 ];
+
+function priorityBadgeStyle(text) {
+  const s = String(text || '').toLowerCase();
+  if (s.includes('1') || s.includes('critical')) return 'background:rgba(239,68,68,.18);color:#fca5a5;border:1px solid rgba(239,68,68,.35);';
+  if (s.includes('2') || s.includes('high')) return 'background:rgba(245,158,11,.18);color:#fcd34d;border:1px solid rgba(245,158,11,.35);';
+  if (s.includes('3') || s.includes('moderate')) return 'background:rgba(168,85,247,.18);color:#d8b4fe;border:1px solid rgba(168,85,247,.35);';
+  if (s.includes('5') || s.includes('planning')) return 'background:rgba(34,197,94,.18);color:#86efac;border:1px solid rgba(34,197,94,.35);';
+  return 'background:rgba(156,163,175,.16);color:#d1d5db;border:1px solid rgba(156,163,175,.3);';
+}
+
+function initials(name) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return '?';
+  return ((parts[0][0] || '') + (parts[1]?.[0] || parts[0][1] || '')).toUpperCase();
+}
+
+function titleCaseTerm(term) {
+  const clean = term.replace(/=/g, ' is ').replace(/!=/g, ' is not ').replace(/LIKE/g, ' contains ');
+  return clean.charAt(0).toUpperCase() + clean.slice(1);
+}
 
 class AiuxListConnected extends LitElement {
   static properties = {
@@ -119,10 +143,15 @@ class AiuxListConnected extends LitElement {
     _orderDir: { type: String, state: true },
     _columns: { type: Array, state: true },
     _showColPicker: { type: Boolean, state: true },
+    _showColSearch: { type: Boolean, state: true },
+    _colFilters: { type: Object, state: true },
     _showFilter: { type: Boolean, state: true },
     _condField: { type: String, state: true },
     _condOp: { type: String, state: true },
     _condVal: { type: String, state: true },
+    _editRec: { type: Object, state: true },
+    _editDraft: { type: Object, state: true },
+    _savingEdit: { type: Boolean, state: true },
     _loading: { type: Boolean, state: true },
     _search: { type: String, state: true },
   };
@@ -137,12 +166,17 @@ class AiuxListConnected extends LitElement {
     this._limit = 20;
     this._orderBy = 'number';
     this._orderDir = 'DESC';
-    this._columns = ['number', 'opened_at', 'short_description', 'state', 'priority'];
+    this._columns = ALL_COLUMNS.map((c) => c.key);
     this._showColPicker = false;
+    this._showColSearch = false;
+    this._colFilters = {};
     this._showFilter = false;
     this._condField = 'priority';
     this._condOp = '=';
     this._condVal = '1';
+    this._editRec = null;
+    this._editDraft = {};
+    this._savingEdit = false;
     this._loading = false;
     this._search = '';
   }
@@ -208,37 +242,71 @@ class AiuxListConnected extends LitElement {
       ? this._columns.filter((c) => c !== key)
       : [...this._columns, key];
   }
+  _openEdit(rec) {
+    this._editRec = rec;
+    this._editDraft = {
+      short_description: this._rawVal(rec, 'short_description'),
+      state: this._rawVal(rec, 'state'),
+      priority: this._rawVal(rec, 'priority'),
+    };
+  }
+  async _saveEdit() {
+    if (!this._editRec) return;
+    const sysId = this._rawVal(this._editRec, 'sys_id');
+    this._savingEdit = true;
+    try {
+      await fetch('/api/now/table/' + encodeURIComponent(this.table) + '/' + encodeURIComponent(sysId), {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(this._editDraft),
+      });
+      this._editRec = null;
+      await this._load();
+    } finally {
+      this._savingEdit = false;
+    }
+  }
   _val(rec, field) {
     const f = rec?.[field];
     if (f && typeof f === 'object') return f.display_value ?? f.value ?? '';
+    return f ?? '';
+  }
+  _rawVal(rec, field) {
+    const f = rec?.[field];
+    if (f && typeof f === 'object') return f.value ?? f.display_value ?? '';
     return f ?? '';
   }
   render() {
     const heading = this.listOptions?.heading || this.table;
     const q = this._search.toLowerCase();
     const rows = this._records.filter((r) => {
-      if (!q) return true;
-      return this._columns.some((c) => String(this._val(r, c)).toLowerCase().includes(q));
+      if (q && !this._columns.some((c) => String(this._val(r, c)).toLowerCase().includes(q))) return false;
+      for (const [k, v] of Object.entries(this._colFilters)) {
+        if (v && !String(this._val(r, k)).toLowerCase().includes(v.toLowerCase())) return false;
+      }
+      return true;
     });
     const terms = String(this.query || '').split('^').filter((t) => t && !/^ORDERBY/i.test(t));
     const activeCols = ALL_COLUMNS.filter((c) => this._columns.includes(c.key));
     const startIdx = this._total === 0 ? 0 : this._offset + 1;
     const endIdx = Math.min(this._offset + this._records.length, this._total);
+    const totalPages = Math.max(1, Math.ceil(this._total / this._limit));
+    const currentPage = Math.floor(this._offset / this._limit) + 1;
 
     return html\`
       <div style="display:flex;flex-direction:column;gap:12px;">
         <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
           <div style="display:flex;align-items:center;gap:8px;">
-            <strong style="font-size:17px;">\${heading}</strong>
-            <span style="font-size:12px;padding:2px 8px;border-radius:999px;background:rgba(148,163,184,.2);">\${this._total}</span>
+            <strong style="font-size:17px;color:#fff;">\${heading}</strong>
+            <span style="font-size:12px;padding:2px 8px;border-radius:999px;background:#2a2a2a;color:#d1d5db;">\${this._total}</span>
           </div>
           <div style="display:flex;gap:8px;align-items:center;position:relative;">
-            <input type="search" placeholder="Search..." .value=\${this._search} @input=\${(e) => { this._search = e.target.value; }} style="padding:6px 10px;border:1px solid rgba(148,163,184,.35);border-radius:8px;background:transparent;color:inherit;font-size:13px;" />
-            <button @click=\${() => { this._showFilter = !this._showFilter; }} style="padding:6px 10px;border:1px solid rgba(148,163,184,.35);border-radius:8px;background:\${this._showFilter ? 'rgba(56,189,248,.2)' : 'transparent'};color:inherit;cursor:pointer;font-size:13px;">▽ Filter</button>
-            <button @click=\${() => { this._showColPicker = !this._showColPicker; }} style="padding:6px 10px;border:1px solid rgba(148,163,184,.35);border-radius:8px;background:transparent;color:inherit;cursor:pointer;font-size:13px;">⚙ Columns</button>
-            <button @click=\${() => this._load()} style="padding:6px 10px;border:1px solid rgba(148,163,184,.35);border-radius:8px;background:transparent;color:inherit;cursor:pointer;font-size:13px;">↻ Refresh</button>
+            <input type="search" placeholder="Search by keyword..." .value=\${this._search} @input=\${(e) => { this._search = e.target.value; }} style="padding:6px 10px;border:1px solid #333;border-radius:8px;background:#151515;color:#f3f4f6;font-size:13px;" />
+            <button @click=\${() => { this._showFilter = !this._showFilter; }} style="padding:6px 10px;border:1px solid #333;border-radius:8px;background:\${this._showFilter ? '#2a2a2a' : 'transparent'};color:#f3f4f6;cursor:pointer;font-size:13px;">▽ Filter</button>
+            <button @click=\${() => { this._showColPicker = !this._showColPicker; }} style="padding:6px 10px;border:1px solid #333;border-radius:8px;background:transparent;color:#f3f4f6;cursor:pointer;font-size:13px;">⚙ Columns</button>
+            <button @click=\${() => this._load()} style="padding:6px 10px;border:1px solid #333;border-radius:8px;background:transparent;color:#f3f4f6;cursor:pointer;font-size:13px;">↻ Refresh</button>
             \${this._showColPicker ? html\`
-              <div style="position:absolute;right:0;top:38px;z-index:20;background:#1e293b;color:#f8fafc;border:1px solid #334155;border-radius:10px;padding:10px;min-width:180px;display:flex;flex-direction:column;gap:6px;box-shadow:0 10px 25px rgba(0,0,0,.35);">
+              <div style="position:absolute;right:0;top:38px;z-index:20;background:#1f1f1f;color:#f3f4f6;border:1px solid #333;border-radius:10px;padding:10px;min-width:190px;display:flex;flex-direction:column;gap:6px;box-shadow:0 10px 25px rgba(0,0,0,.45);">
                 \${ALL_COLUMNS.map((c) => html\`
                   <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
                     <input type="checkbox" .checked=\${this._columns.includes(c.key)} @change=\${() => this._toggleCol(c.key)} />
@@ -251,73 +319,135 @@ class AiuxListConnected extends LitElement {
         </div>
 
         \${this._showFilter ? html\`
-          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px;border:1px solid rgba(148,163,184,.25);border-radius:10px;background:rgba(15,23,42,.35);">
-            <select .value=\${this._condField} @change=\${(e) => { this._condField = e.target.value; }} style="padding:6px 8px;border:1px solid rgba(148,163,184,.35);border-radius:6px;background:#1e293b;color:#f8fafc;font-size:13px;">
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px;border:1px solid #2a2a2a;border-radius:10px;background:#151515;">
+            <select .value=\${this._condField} @change=\${(e) => { this._condField = e.target.value; }} style="padding:6px 8px;border:1px solid #333;border-radius:6px;background:#1c1c1c;color:#f3f4f6;font-size:13px;">
               <option value="active">Active</option>
               <option value="priority">Priority</option>
               <option value="state">State</option>
               <option value="number">Number</option>
               <option value="short_description">Short description</option>
             </select>
-            <select .value=\${this._condOp} @change=\${(e) => { this._condOp = e.target.value; }} style="padding:6px 8px;border:1px solid rgba(148,163,184,.35);border-radius:6px;background:#1e293b;color:#f8fafc;font-size:13px;">
+            <select .value=\${this._condOp} @change=\${(e) => { this._condOp = e.target.value; }} style="padding:6px 8px;border:1px solid #333;border-radius:6px;background:#1c1c1c;color:#f3f4f6;font-size:13px;">
               <option value="=">is</option>
               <option value="!=">is not</option>
               <option value="LIKE">contains</option>
               <option value="STARTSWITH">starts with</option>
             </select>
-            <input type="text" placeholder="Value" .value=\${this._condVal} @input=\${(e) => { this._condVal = e.target.value; }} @keydown=\${(e) => { if (e.key === 'Enter') this._addCondition(); }} style="padding:6px 10px;border:1px solid rgba(148,163,184,.35);border-radius:6px;background:transparent;color:inherit;font-size:13px;min-width:140px;" />
-            <button @click=\${() => this._addCondition()} style="padding:6px 12px;border:0;border-radius:6px;background:#38bdf8;color:#0f172a;font-weight:600;cursor:pointer;font-size:13px;">Run</button>
-            <button @click=\${() => this._clearConditions()} style="padding:6px 10px;border:1px solid rgba(148,163,184,.35);border-radius:6px;background:transparent;color:inherit;cursor:pointer;font-size:13px;">Clear All</button>
+            <input type="text" placeholder="Value" .value=\${this._condVal} @input=\${(e) => { this._condVal = e.target.value; }} @keydown=\${(e) => { if (e.key === 'Enter') this._addCondition(); }} style="padding:6px 10px;border:1px solid #333;border-radius:6px;background:#1c1c1c;color:#f3f4f6;font-size:13px;min-width:140px;" />
+            <button @click=\${() => this._addCondition()} style="padding:6px 12px;border:0;border-radius:6px;background:#38bdf8;color:#0f172a;font-weight:600;cursor:pointer;font-size:13px;">Apply</button>
+            <button @click=\${() => this._clearConditions()} style="padding:6px 10px;border:1px solid #333;border-radius:6px;background:transparent;color:#d1d5db;cursor:pointer;font-size:13px;">Clear All</button>
           </div>
         \` : ''}
 
         \${terms.length > 0 ? html\`
           <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
             \${terms.map((term, i) => html\`
-              <span style="display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:3px 10px;border-radius:999px;background:rgba(148,163,184,.18);border:1px solid rgba(148,163,184,.3);">
-                <span>\${term.replace(/=/g, ' is ')}</span>
-                <button @click=\${() => this._removeQueryTerm(i)} style="border:0;background:transparent;color:inherit;cursor:pointer;padding:0;font-size:12px;">✕</button>
+              <span style="display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:3px 10px;border-radius:999px;background:#262626;border:1px solid #3a3a3a;color:#e5e7eb;">
+                <span>\${titleCaseTerm(term)}</span>
+                <button @click=\${() => this._removeQueryTerm(i)} style="border:0;background:transparent;color:#9ca3af;cursor:pointer;padding:0;font-size:12px;">✕</button>
               </span>
             \`)}
           </div>
         \` : ''}
 
         \${this._loading
-          ? html\`<div style="padding:20px;opacity:.7;font-size:14px;">Loading \${this.table} records...</div>\`
+          ? html\`<div style="padding:20px;color:#9ca3af;font-size:14px;">Loading \${this.table} records...</div>\`
           : rows.length === 0
-            ? html\`<div style="padding:20px;opacity:.7;font-size:14px;">No records found.</div>\`
+            ? html\`<div style="padding:20px;color:#9ca3af;font-size:14px;">No records found.</div>\`
             : html\`
-                <div style="overflow-x:auto;border:1px solid rgba(148,163,184,.25);border-radius:10px;">
+                <div style="overflow-x:auto;border:1px solid #2a2a2a;border-radius:10px;">
                   <table style="width:100%;border-collapse:collapse;font-size:13px;text-align:left;">
                     <thead>
-                      <tr style="border-bottom:1px solid rgba(148,163,184,.25);opacity:.85;">
+                      <tr style="border-bottom:1px solid #2a2a2a;color:#9ca3af;background:#181818;">
+                        <th style="padding:10px 10px;width:36px;">
+                          <button title="Show column filter row" @click=\${() => { this._showColSearch = !this._showColSearch; }} style="border:0;background:transparent;color:\${this._showColSearch ? '#38bdf8' : '#9ca3af'};cursor:pointer;font-size:14px;">🔍</button>
+                        </th>
                         \${activeCols.map((c) => html\`
-                          <th @click=\${() => this._toggleSort(c.key)} style="padding:10px 12px;cursor:pointer;user-select:none;white-space:nowrap;">
+                          <th @click=\${() => this._toggleSort(c.key)} style="padding:12px 12px;cursor:pointer;user-select:none;white-space:nowrap;">
                             \${c.label} \${this._orderBy === c.key ? (this._orderDir === 'ASC' ? '↑' : '↓') : '↕'}
                           </th>
                         \`)}
                       </tr>
+                      \${this._showColSearch ? html\`
+                        <tr style="border-bottom:1px solid #2a2a2a;background:#151515;">
+                          <th></th>
+                          \${activeCols.map((c) => html\`
+                            <th style="padding:6px 8px;">
+                              <input type="text" placeholder="Search..." .value=\${this._colFilters[c.key] || ''} @input=\${(e) => { this._colFilters = { ...this._colFilters, [c.key]: e.target.value }; }} style="width:100%;min-width:80px;padding:4px 6px;border:1px solid #333;border-radius:5px;background:#1c1c1c;color:#f3f4f6;font-size:12px;" />
+                            </th>
+                          \`)}
+                        </tr>
+                      \` : ''}
                     </thead>
                     <tbody>
                       \${rows.map((r) => html\`
-                        <tr style="border-bottom:1px solid rgba(148,163,184,.12);">
-                          \${activeCols.map((c) => c.key === 'number'
-                            ? html\`<td style="padding:10px 12px;font-weight:600;white-space:nowrap;"><a href="#\${this._val(r, 'sys_id')}" style="color:#38bdf8;text-decoration:none;">\${this._val(r, c.key)}</a></td>\`
-                            : html\`<td style="padding:10px 12px;">\${this._val(r, c.key)}</td>\`
-                          )}
+                        <tr style="border-bottom:1px solid #242424;height:52px;">
+                          <td style="padding:10px 10px;">
+                            <button title="Edit record" @click=\${() => this._openEdit(r)} style="border:0;background:transparent;color:#9ca3af;cursor:pointer;font-size:14px;">✎</button>
+                          </td>
+                          \${activeCols.map((c) => {
+                            const val = this._val(r, c.key);
+                            if (c.key === 'number') {
+                              return html\`<td style="padding:10px 12px;font-weight:600;white-space:nowrap;"><a href="#\${this._rawVal(r, 'sys_id')}" @click=\${(e) => { e.preventDefault(); this._openEdit(r); }} style="color:#60a5fa;text-decoration:none;">\${val}</a></td>\`;
+                            }
+                            if (c.key === 'priority') {
+                              return html\`<td style="padding:10px 12px;white-space:nowrap;"><span style="font-size:12px;padding:3px 9px;border-radius:999px;\${priorityBadgeStyle(val)}">\${val}</span></td>\`;
+                            }
+                            if (c.key === 'caller_id' && val) {
+                              return html\`<td style="padding:10px 12px;white-space:nowrap;"><span style="display:inline-flex;align-items:center;gap:8px;"><span style="width:24px;height:24px;border-radius:999px;background:#334155;color:#e2e8f0;font-size:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;">\${initials(val)}</span><span>\${val}</span></span></td>\`;
+                            }
+                            if (c.key === 'opened_at' || c.key === 'sys_updated_on') {
+                              return html\`<td style="padding:10px 12px;white-space:nowrap;color:#d1d5db;">\${val}</td>\`;
+                            }
+                            return html\`<td style="padding:10px 12px;">\${val}</td>\`;
+                          })}
                         </tr>
                       \`)}
                     </tbody>
                   </table>
                 </div>
-                <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;opacity:.8;padding-top:4px;">
+                <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;font-size:12px;color:#9ca3af;padding-top:4px;">
                   <span>Showing \${startIdx}–\${endIdx} of \${this._total}</span>
-                  <div style="display:flex;gap:6px;">
-                    <button ?disabled=\${this._offset === 0} @click=\${() => { this._offset = Math.max(0, this._offset - this._limit); this._load(); }} style="padding:4px 10px;border:1px solid rgba(148,163,184,.35);border-radius:6px;background:transparent;color:inherit;cursor:pointer;">← Prev</button>
-                    <button ?disabled=\${this._offset + this._limit >= this._total} @click=\${() => { this._offset += this._limit; this._load(); }} style="padding:4px 10px;border:1px solid rgba(148,163,184,.35);border-radius:6px;background:transparent;color:inherit;cursor:pointer;">Next →</button>
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <button ?disabled=\${currentPage === 1} @click=\${() => { this._offset = 0; this._load(); }} style="padding:4px 8px;border:1px solid #333;border-radius:6px;background:transparent;color:inherit;cursor:pointer;">«</button>
+                    <button ?disabled=\${currentPage === 1} @click=\${() => { this._offset = Math.max(0, this._offset - this._limit); this._load(); }} style="padding:4px 8px;border:1px solid #333;border-radius:6px;background:transparent;color:inherit;cursor:pointer;">‹</button>
+                    \${Array.from({ length: Math.min(totalPages, 5) }, (_, i) => i + 1).map((p) => html\`
+                      <button @click=\${() => { this._offset = (p - 1) * this._limit; this._load(); }} style="padding:4px 9px;border:1px solid \${p === currentPage ? '#60a5fa' : '#333'};border-radius:6px;background:\${p === currentPage ? '#1e3a5f' : 'transparent'};color:\${p === currentPage ? '#fff' : 'inherit'};cursor:pointer;">\${p}</button>
+                    \`)}
+                    <button ?disabled=\${currentPage >= totalPages} @click=\${() => { this._offset += this._limit; this._load(); }} style="padding:4px 8px;border:1px solid #333;border-radius:6px;background:transparent;color:inherit;cursor:pointer;">›</button>
+                    <button ?disabled=\${currentPage >= totalPages} @click=\${() => { this._offset = (totalPages - 1) * this._limit; this._load(); }} style="padding:4px 8px;border:1px solid #333;border-radius:6px;background:transparent;color:inherit;cursor:pointer;">»</button>
+                    <select .value=\${String(this._limit)} @change=\${(e) => { this._limit = Number(e.target.value); this._offset = 0; this._load(); }} style="margin-left:8px;padding:4px 6px;border:1px solid #333;border-radius:6px;background:#1c1c1c;color:#f3f4f6;font-size:12px;">
+                      <option value="10">10 / page</option>
+                      <option value="20">20 / page</option>
+                      <option value="50">50 / page</option>
+                      <option value="100">100 / page</option>
+                    </select>
                   </div>
                 </div>
               \`}
+
+        \${this._editRec ? html\`
+          <div @click=\${(e) => { if (e.target === e.currentTarget) this._editRec = null; }} style="position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9998;display:flex;justify-content:flex-end;">
+            <div style="width:min(440px,95vw);background:#1c1c1c;color:#f3f4f6;height:100%;padding:24px;border-left:1px solid #333;display:flex;flex-direction:column;gap:14px;overflow:auto;">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <strong style="font-size:16px;">Edit \${this._val(this._editRec, 'number')}</strong>
+                <button @click=\${() => { this._editRec = null; }} style="border:0;background:transparent;color:#9ca3af;font-size:18px;cursor:pointer;">✕</button>
+              </div>
+              <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">
+                <span style="color:#9ca3af;">Short description</span>
+                <input type="text" .value=\${this._editDraft.short_description || ''} @input=\${(e) => { this._editDraft = { ...this._editDraft, short_description: e.target.value }; }} style="padding:8px 10px;border:1px solid #333;border-radius:6px;background:#151515;color:#f3f4f6;" />
+              </label>
+              <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;">
+                <span style="color:#9ca3af;">Priority (1–5)</span>
+                <input type="text" .value=\${this._editDraft.priority || ''} @input=\${(e) => { this._editDraft = { ...this._editDraft, priority: e.target.value }; }} style="padding:8px 10px;border:1px solid #333;border-radius:6px;background:#151515;color:#f3f4f6;" />
+              </label>
+              <div style="margin-top:auto;display:flex;justify-content:flex-end;gap:8px;">
+                <button @click=\${() => { this._editRec = null; }} style="padding:8px 14px;border:1px solid #333;border-radius:6px;background:transparent;color:#d1d5db;cursor:pointer;">Cancel</button>
+                <button ?disabled=\${this._savingEdit} @click=\${() => this._saveEdit()} style="padding:8px 14px;border:0;border-radius:6px;background:#38bdf8;color:#0f172a;font-weight:700;cursor:pointer;">\${this._savingEdit ? 'Saving...' : 'Update'}</button>
+              </div>
+            </div>
+          </div>
+        \` : ''}
       </div>
     \`;
   }

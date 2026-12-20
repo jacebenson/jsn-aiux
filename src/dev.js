@@ -105,14 +105,14 @@ async function renderLuxShellHtml(rootDir, parts, { kind, name }) {
   <title>${parts.appName} — ${name}</title>
   <style>
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--color-surface-secondary, #0f172a); color: var(--color-text-primary, #f8fafc); display: flex; min-height: 100vh; }
-    aside { width: 240px; background: var(--color-surface-primary, #111827); border-right: 1px solid rgba(148,163,184,.2); padding: 20px 14px; display: flex; flex-direction: column; gap: 6px; }
-    aside h2 { margin: 0 0 12px; font-size: 16px; padding: 0 10px; }
-    aside a { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; border-radius: 8px; text-decoration: none; color: inherit; opacity: .8; font-size: 14px; }
-    aside a.active { background: rgba(148,163,184,.2); font-weight: 600; opacity: 1; }
-    aside .badge { font-size: 11px; opacity: .75; background: rgba(148,163,184,.18); padding: 2px 6px; border-radius: 999px; }
-    main { flex: 1; padding: 0; overflow: auto; }
-    .card { padding: 16px; max-width: 1200px; margin: 0 auto; }
+    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #151515; color: #f3f4f6; display: flex; min-height: 100vh; }
+    aside { width: 240px; background: #1a1a1a; border-right: 1px solid #2a2a2a; padding: 20px 14px; display: flex; flex-direction: column; gap: 6px; }
+    aside h2 { margin: 0 0 12px; font-size: 16px; padding: 0 10px; color: #ffffff; }
+    aside a { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; border-radius: 8px; text-decoration: none; color: #d1d5db; font-size: 14px; }
+    aside a.active { background: #2a2a2a; font-weight: 600; color: #ffffff; }
+    aside .badge { font-size: 11px; color: #9ca3af; background: #262626; padding: 2px 6px; border-radius: 999px; }
+    main { flex: 1; padding: 20px 28px; overflow: auto; background: #151515; }
+    .card { background: #1c1c1c; border: 1px solid #2a2a2a; border-radius: 12px; padding: 20px; max-width: 1400px; margin: 0 auto; }
     ${resolved.styles}
   </style>
 </head>
