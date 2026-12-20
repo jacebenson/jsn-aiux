@@ -1,11 +1,26 @@
 import { execFileSync } from 'node:child_process';
 
 function runJsn(args) {
-  const out = execFileSync('jsn', [...args, '--json'], {
-    encoding: 'utf-8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  return JSON.parse(out);
+  try {
+    const out = execFileSync('jsn', [...args, '--json'], {
+      encoding: 'utf-8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      maxBuffer: 20 * 1024 * 1024,
+    });
+    return JSON.parse(out);
+  } catch (err) {
+    const raw = (err.stdout || err.stderr || err.message || '').toString().trim();
+    try {
+      const parsed = JSON.parse(raw);
+      const hint = parsed.hint ? `\nHint: ${parsed.hint}` : '';
+      throw new Error(`${parsed.error || raw}${hint}`);
+    } catch (parseErr) {
+      if (parseErr.message && parseErr.message !== raw && !parseErr.message.startsWith('Unexpected')) {
+        throw parseErr;
+      }
+      throw new Error(raw || err.message);
+    }
+  }
 }
 
 /**
@@ -57,7 +72,8 @@ export function deployViaJsn(plan, extraJsnFlags = []) {
     : `/api/now/table/${table}`;
 
   const res = runJsn([
-    'rest', method, endpoint,
+    'rest', endpoint,
+    '--method', method,
     '--data', JSON.stringify(payload),
     ...extraJsnFlags,
   ]);
