@@ -115,12 +115,28 @@ if (!customElements.get('${tagName}')) {
 `;
 
   const bodyHtml = `<${tagName}></${tagName}>`;
-  const styles = `:root { --surface: #ffffff; --text-primary: #111827; --text-tertiary: #6b7280; }
+
+  // Pick up compiled Horizon + Tailwind/DaisyUI CSS from dist/client/ when present
+  const distClientDir = path.join(rootDir, 'dist', 'client');
+  const compiledCssParts = [];
+  if (fs.existsSync(distClientDir)) {
+    const cssFiles = fs
+      .readdirSync(distClientDir)
+      .filter((f) => /^app-(head|tailwind)-.+\.css$/i.test(f))
+      .sort(); // app-head-* before app-tailwind-*
+    for (const file of cssFiles) {
+      compiledCssParts.push(fs.readFileSync(path.join(distClientDir, file), 'utf-8'));
+    }
+  }
+
+  const fallbackStyles = `:root { --surface: #ffffff; --text-primary: #111827; --text-tertiary: #6b7280; }
 body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #f8fafc; color: var(--text-primary); }
 .flex { display: flex; } .flex-col { flex-direction: column; } .items-center { align-items: center; }
 .gap-4 { gap: 1rem; } .p-8 { padding: 2rem; } .text-center { text-align: center; }
 .text-4xl { font-size: 2.25rem; line-height: 2.5rem; } .font-bold { font-weight: 700; }
 .text-sm { font-size: 0.875rem; } .text-text-primary { color: var(--text-primary); } .text-text-tertiary { color: var(--text-tertiary); }`;
+
+  const styles = compiledCssParts.length > 0 ? compiledCssParts.join('\n') : fallbackStyles;
 
   const html = `<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="UTF-8" />\n<meta name="viewport" content="width=device-width, initial-scale=1.0" />\n<title>${aiuxJson?.name || targetName}</title>\n<style>\n${styles}\n</style>\n</head>\n<body>\n${bodyHtml}\n<script type="module">\n${browserModule}\n</script>\n</body>\n</html>`;
 
