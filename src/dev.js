@@ -90,8 +90,20 @@ function evalServerDataViaJsn(spServerScript) {
 
 async function renderLuxShellHtml(rootDir, parts, { kind, name }) {
   const resolved = await resolveLuxProject(rootDir, kind === 'page' ? { page: name } : { widget: name });
-  const initialData = resolved.hasServerScript ? evalServerDataViaJsn(resolved.serverScript) : {};
-  const safeInitialDataJson = JSON.stringify(initialData).replace(/<\/script>/gi, '<\\/script>');
+  const widgetDataMap = {};
+  if (resolved.hasServerScript) {
+    widgetDataMap[resolved.tagName] = evalServerDataViaJsn(resolved.serverScript);
+  }
+  // Also hydrate any embedded Lux widgets when rendering a page
+  if (kind === 'page' && parts.widgets.length > 0) {
+    for (const w of parts.widgets) {
+      const wRes = await resolveLuxProject(rootDir, { widget: w }).catch(() => null);
+      if (wRes?.hasServerScript && resolved.clientScript.includes(wRes.tagName)) {
+        widgetDataMap[wRes.tagName] = evalServerDataViaJsn(wRes.serverScript);
+      }
+    }
+  }
+  const safeWidgetDataMap = JSON.stringify(widgetDataMap).replace(/<\/script>/gi, '<\\/script>');
   const navItems = [
     ...parts.widgets.map((w) => ({ kind: 'widget', name: w, href: `/?widget=${encodeURIComponent(w)}` })),
     ...parts.pages.map((p) => ({ kind: 'page', name: p, href: `/?page=${encodeURIComponent(p)}` })),
@@ -134,13 +146,18 @@ async function renderLuxShellHtml(rootDir, parts, { kind, name }) {
   </main>
   <script type="module">
 ${resolved.clientScript}
-    const el = document.querySelector('${resolved.tagName}');
-    if (el) {
-      el.data = ${safeInitialDataJson};
-      if (typeof el.constructor?.loader === 'function') {
-        const query = Object.fromEntries(new URLSearchParams(window.location.search).entries());
-        el.constructor.loader({ query }).then((ld) => { el.loaderData = ld; }).catch(() => {});
+    const widgetDataMap = ${safeWidgetDataMap};
+    const applyWidgetData = () => {
+      for (const [tag, data] of Object.entries(widgetDataMap)) {
+        document.querySelectorAll(tag).forEach((wEl) => { wEl.data = data; });
       }
+    };
+    applyWidgetData();
+    setTimeout(applyWidgetData, 50);
+    const el = document.querySelector('${resolved.tagName}');
+    if (el && typeof el.constructor?.loader === 'function') {
+      const query = Object.fromEntries(new URLSearchParams(window.location.search).entries());
+      el.constructor.loader({ query }).then((ld) => { el.loaderData = ld; setTimeout(applyWidgetData, 50); }).catch(() => {});
     }
   </script>
   ${LIVE_RELOAD_SNIPPET}
