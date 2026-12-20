@@ -117,13 +117,14 @@ export function deployViaJsn(plan, extraJsnFlags = [], options = {}) {
   const isSp = plan.target === 'spwidget';
   const table = isSp ? 'sp_widget' : 'sys_ui_page';
   const keyField = isSp ? 'id' : 'name';
+  const spCss = `${plan.bundle.styles.replace(/:root\b|\bbody\b/g, '.jsn-aiux-root')}\n.jsn-aiux-root h1, .jsn-aiux-root h2, .jsn-aiux-root h3, .jsn-aiux-root strong { color: inherit; }`;
   const payload = isSp
     ? {
         id: plan.name,
         name: plan.description || plan.name,
         ...(options.isPublic ? { public: 'true' } : {}),
-        template: `<div class="jsn-aiux-root">\n${plan.bundle.bodyHtml}\n</div>`,
-        css: `${plan.bundle.styles.replace(/:root\b|\bbody\b/g, '.jsn-aiux-root')}\n.jsn-aiux-root h1, .jsn-aiux-root h2, .jsn-aiux-root h3, .jsn-aiux-root strong { color: inherit; }`,
+        template: `<style>\n${spCss}\n</style>\n<div class="jsn-aiux-root">\n${plan.bundle.bodyHtml}\n</div>`,
+        css: '',
         client_script: wrapForSpWidgetClientScript(plan.name, plan.bundle.clientScript),
       }
     : {
