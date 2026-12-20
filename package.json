@@ -1,0 +1,16 @@
+{
+  "name": "@jacebenson/jsn-aiux",
+  "version": "0.1.0",
+  "description": "Standalone AIUX / Web Components companion CLI for jsn — build once, deploy to uipage, spwidget, or aiux.",
+  "type": "module",
+  "bin": {
+    "jsn-aiux": "bin/jsn-aiux.js"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,43 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { resolveBundle, planDeploy } from '../src/bundle.js';
+
+function makeTempProject(files) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jsn-aiux-test-'));
+  for (const [rel, content] of Object.entries(files)) {
+    const full = path.join(dir, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content, 'utf-8');
+  }
+  return dir;
+}
+
+describe('jsn-aiux bundle', () => {
+  it('inlines local CSS and JS assets from dist/index.html', () => {
+    const dir = makeTempProject({
+      'aiux.json': JSON.stringify({ name: 'aiux-arcade', description: 'Arcade' }),
+      'dist/index.html': '<html><head><link rel="stylesheet" href="./app.css"></head><body><aiux-arcade></aiux-arcade><script type="module" src="./app.js"></script></body></html>',
+      'dist/app.css': 'body { color: white; }',
+      'dist/app.js': 'console.log("</script>ok");',
+    });
+
+    const bundle = resolveBundle(dir);
+    assert.equal(bundle.defaultName, 'aiux_arcade');
+    assert.equal(bundle.hasAiuxJson, true);
+    assert.equal(bundle.inlinedAssets.length, 2);
+    assert.match(bundle.html, /<style>\nbody \{ color: white; \}\n<\/style>/);
+    assert.match(bundle.html, /<\\\/script>/);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('validates target names in planDeploy', () => {
+    const dir = makeTempProject({ 'index.html': '<h1>Hi</h1>' });
+    const plan = planDeploy({ dir, target: 'uipage', name: 'my-app' });
+    assert.equal(plan.name, 'my_app');
+    assert.throws(() => planDeploy({ dir, target: 'bogus' }), /Invalid --target/);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
