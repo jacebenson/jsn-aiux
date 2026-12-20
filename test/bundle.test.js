@@ -42,7 +42,7 @@ describe('jsn-aiux bundle', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it('startDevServer serves index.html with live-reload snippet', async () => {
+  it('startDevServer serves index.html through Vite with HMR client', async () => {
     const dir = makeTempProject({
       'dist/index.html': '<html><body><aiux-arcade></aiux-arcade></body></html>',
     });
@@ -52,7 +52,7 @@ describe('jsn-aiux bundle', () => {
       assert.equal(res.status, 200);
       const body = await res.text();
       assert.match(body, /<aiux-arcade><\/aiux-arcade>/);
-      assert.match(body, /\/__jsn_aiux_reload/);
+      assert.match(body, /@vite\/client/);
     } finally {
       await new Promise((r) => server.close(r));
       fs.rmSync(dir, { recursive: true, force: true });

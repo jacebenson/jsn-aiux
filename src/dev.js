@@ -2,46 +2,11 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { resolveLuxProject } from './lux.js';
+import { createServer as createViteServer } from 'vite';
+import { sharedViteConfig, PACKAGE_DIR } from './build.js';
+import { FALLBACK_STYLES, discoverLuxProject, selectLuxEntry } from './project.js';
+import { convertServerScriptToSp } from './lux.js';
 import { PREFERENCES_MODAL_HTML } from './preferences-modal.js';
-
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.ico': 'image/x-icon',
-};
-
-const LIVE_RELOAD_SNIPPET = `
-<script>
-  new EventSource('/__jsn_aiux_reload').onmessage = () => location.reload();
-</script>
-`;
-
-function discoverLuxParts(rootDir) {
-  const aiuxPath = path.join(rootDir, 'aiux.json');
-  const aiuxJson = fs.existsSync(aiuxPath) ? JSON.parse(fs.readFileSync(aiuxPath, 'utf-8')) : null;
-  const srcDir = path.join(rootDir, aiuxJson?.srcDir || 'src/lux');
-  if (!fs.existsSync(srcDir)) return null;
-
-  const widgetsDir = path.join(srcDir, 'widgets');
-  const pagesDir = path.join(srcDir, 'pages');
-  const widgets = fs.existsSync(widgetsDir)
-    ? fs.readdirSync(widgetsDir).filter((d) => !d.startsWith('.') && fs.existsSync(path.join(widgetsDir, d, 'index.js')))
-    : [];
-  const pages = fs.existsSync(pagesDir)
-    ? fs.readdirSync(pagesDir).filter((d) => !d.startsWith('.') && fs.existsSync(path.join(pagesDir, d, 'page.js')))
-    : [];
-
-  if (!widgets.length && !pages.length) return null;
-  return { appName: aiuxJson?.name || path.basename(rootDir), srcDir, widgets, pages };
-}
 
 function readRequestBody(req) {
   return new Promise((resolve, reject) => {
@@ -88,26 +53,36 @@ function evalServerDataViaJsn(spServerScript) {
   }
 }
 
-async function renderLuxShellHtml(rootDir, parts, { kind, name }) {
-  const resolved = await resolveLuxProject(rootDir, kind === 'page' ? { page: name } : { widget: name });
+function buildLuxShellHtml(rootDir, discovery, { kind, name }) {
+  const entry = selectLuxEntry(discovery, kind === 'page' ? { page: name } : { widget: name });
+  const styles = entry.compiledCss || FALLBACK_STYLES;
   const widgetDataMap = {};
-  if (resolved.hasServerScript) {
-    widgetDataMap[resolved.tagName] = evalServerDataViaJsn(resolved.serverScript);
+  if (entry.rawServer) {
+    widgetDataMap[entry.tagName] = evalServerDataViaJsn(convertServerScriptToSp(entry.rawServer));
   }
-  // Also hydrate any embedded Lux widgets when rendering a page
-  if (kind === 'page' && parts.widgets.length > 0) {
-    for (const w of parts.widgets) {
-      const wRes = await resolveLuxProject(rootDir, { widget: w }).catch(() => null);
-      if (wRes?.hasServerScript && resolved.clientScript.includes(wRes.tagName)) {
-        widgetDataMap[wRes.tagName] = evalServerDataViaJsn(wRes.serverScript);
+  if (kind === 'page' && discovery.widgets.length > 0) {
+    for (const w of discovery.widgets) {
+      try {
+        const wEntry = selectLuxEntry(discovery, { widget: w });
+        if (wEntry.rawServer && entry.rawClient.includes(wEntry.tagName)) {
+          widgetDataMap[wEntry.tagName] = evalServerDataViaJsn(convertServerScriptToSp(wEntry.rawServer));
+        }
+      } catch {
+        // Ignore widgets that cannot be resolved
       }
     }
   }
   const safeWidgetDataMap = JSON.stringify(widgetDataMap).replace(/<\/script>/gi, '<\\/script>');
+  const parts = {
+    appName: discovery.aiuxJson?.name || path.basename(rootDir),
+    widgets: discovery.widgets,
+    pages: discovery.pages,
+  };
   const navItems = [
     ...parts.widgets.map((w) => ({ kind: 'widget', name: w, href: `/?widget=${encodeURIComponent(w)}` })),
     ...parts.pages.map((p) => ({ kind: 'page', name: p, href: `/?page=${encodeURIComponent(p)}` })),
   ];
+  const entryUrl = '/' + path.relative(rootDir, entry.entryFile).split(path.sep).join('/');
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -125,7 +100,7 @@ async function renderLuxShellHtml(rootDir, parts, { kind, name }) {
     aside .badge { font-size: 11px; color: #9ca3af; background: #262626; padding: 2px 6px; border-radius: 999px; }
     main { flex: 1; padding: 20px 28px; overflow: auto; background: #151515; }
     .card { background: #1c1c1c; border: 1px solid #2a2a2a; border-radius: 12px; padding: 20px; max-width: 1400px; margin: 0 auto; }
-    ${resolved.styles}
+    ${styles}
   </style>
 </head>
 <body>
@@ -141,11 +116,11 @@ async function renderLuxShellHtml(rootDir, parts, { kind, name }) {
   </aside>
   <main>
     <div class="card">
-      ${resolved.bodyHtml}
+      ${entry.bodyHtml}
     </div>
   </main>
   <script type="module">
-${resolved.clientScript}
+    import ${JSON.stringify(entryUrl)};
     const widgetDataMap = ${safeWidgetDataMap};
     const applyWidgetData = () => {
       for (const [tag, data] of Object.entries(widgetDataMap)) {
@@ -154,13 +129,12 @@ ${resolved.clientScript}
     };
     applyWidgetData();
     setTimeout(applyWidgetData, 50);
-    const el = document.querySelector('${resolved.tagName}');
+    const el = document.querySelector('${entry.tagName}');
     if (el && typeof el.constructor?.loader === 'function') {
       const query = Object.fromEntries(new URLSearchParams(window.location.search).entries());
       el.constructor.loader({ query }).then((ld) => { el.loaderData = ld; setTimeout(applyWidgetData, 50); }).catch(() => {});
     }
   </script>
-  ${LIVE_RELOAD_SNIPPET}
 </body>
 </html>`;
 }
@@ -179,27 +153,15 @@ export function resolveServeDir(dirPath) {
   return path.dirname(entry);
 }
 
-export function startDevServer({ dir = '.', port = 3000 }) {
+export async function startDevServer({ dir = '.', port = 3000 }) {
   const rootDir = path.resolve(String(dir || '.'));
-  const luxParts = discoverLuxParts(rootDir);
-  const serveDir = luxParts ? luxParts.srcDir : resolveServeDir(rootDir);
-  const clients = new Set();
+  const luxDiscovery = discoverLuxProject(rootDir);
+  const serveDir = luxDiscovery ? rootDir : resolveServeDir(rootDir);
 
-  const server = http.createServer(async (req, res) => {
+  let vite;
+  const httpServer = http.createServer(async (req, res, next) => {
     const parsedUrl = new URL(req.url || '/', 'http://localhost');
     const urlPath = parsedUrl.pathname;
-
-    if (urlPath === '/__jsn_aiux_reload') {
-      res.writeHead(200, {
-        'Content-Type': 'text/event-stream',
-        'Cache-Control': 'no-cache',
-        Connection: 'keep-alive',
-      });
-      res.write(':\n\n');
-      clients.add(res);
-      req.on('close', () => clients.delete(res));
-      return;
-    }
 
     if (urlPath.startsWith('/api/')) {
       try {
@@ -216,81 +178,94 @@ export function startDevServer({ dir = '.', port = 3000 }) {
       return;
     }
 
-    if (luxParts && urlPath === '/') {
+    if (luxDiscovery && urlPath === '/') {
       try {
-        const currentParts = discoverLuxParts(rootDir) || luxParts;
+        const current = discoverLuxProject(rootDir) || luxDiscovery;
         const widgetParam = parsedUrl.searchParams.get('widget');
         const pageParam = parsedUrl.searchParams.get('page');
-        const kind = widgetParam ? 'widget' : (pageParam || currentParts.pages.length > 0 ? 'page' : 'widget');
-        const name = widgetParam || pageParam || (kind === 'page' ? (currentParts.pages.includes('home') ? 'home' : currentParts.pages[0]) : currentParts.widgets[0]);
-        const html = await renderLuxShellHtml(rootDir, currentParts, { kind, name });
+        const kind = widgetParam ? 'widget' : (pageParam || current.pages.length > 0 ? 'page' : 'widget');
+        const name = widgetParam || pageParam || (kind === 'page' ? (current.pages.includes('home') ? 'home' : current.pages[0]) : current.widgets[0]);
+        let html = buildLuxShellHtml(rootDir, current, { kind, name });
+        html = await vite.transformIndexHtml(req.url || '/', html);
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-        res.end(html);
+        res.end(typeof html === 'string' ? html : html.html);
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end(`jsn-aiux dev build error:\n\n${err.message}`);
+        res.end(`jsn-aiux dev error:\n\n${err.message}`);
       }
       return;
     }
 
-    const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
-    const filePath = path.resolve(serveDir, rel);
-    if (!filePath.startsWith(serveDir) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+    if (!luxDiscovery && (urlPath === '/' || urlPath.endsWith('.html'))) {
+      const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
+      const filePath = path.resolve(serveDir, rel);
+      if (filePath.startsWith(serveDir) && fs.existsSync(filePath) && !fs.statSync(filePath).isDirectory()) {
+        try {
+          let html = fs.readFileSync(filePath, 'utf-8');
+          html = await vite.transformIndexHtml(req.url || '/', html);
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.end(typeof html === 'string' ? html : html.html);
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end(`jsn-aiux dev error:\n\n${err.message}`);
+        }
+        return;
+      }
+    }
+
+    if (vite) {
+      vite.middlewares(req, res, next);
+    } else {
       res.writeHead(404, { 'Content-Type': 'text/plain' });
       res.end('Not found');
-      return;
-    }
-
-    const ext = path.extname(filePath).toLowerCase();
-    const mime = MIME[ext] || 'application/octet-stream';
-    res.writeHead(200, { 'Content-Type': mime, 'Cache-Control': 'no-store' });
-
-    if (ext === '.html') {
-      const html = fs.readFileSync(filePath, 'utf-8');
-      const injected = html.includes('</body>')
-        ? html.replace('</body>', `${LIVE_RELOAD_SNIPPET}</body>`)
-        : `${html}${LIVE_RELOAD_SNIPPET}`;
-      res.end(injected);
-    } else {
-      fs.createReadStream(filePath).pipe(res);
     }
   });
 
-  const watchers = [];
-  let reloadTimer = null;
-  const triggerReload = () => {
-    clearTimeout(reloadTimer);
-    reloadTimer = setTimeout(() => {
-      for (const client of clients) {
-        client.write('data: reload\n\n');
+  vite = await createViteServer({
+    ...sharedViteConfig(serveDir),
+    appType: 'custom',
+    server: {
+      middlewareMode: true,
+      hmr: { server: httpServer },
+      fs: { allow: [serveDir, PACKAGE_DIR] },
+    },
+  });
+
+  // Vite middleware falls through without writing; finish with a clean 404.
+  const handler = httpServer.listeners('request')[0];
+  httpServer.removeAllListeners('request');
+  httpServer.on('request', (req, res) => {
+    handler(req, res, () => {
+      if (!res.writableEnded) {
+        res.writeHead(404, { 'Content-Type': 'text/plain' });
+        res.end('Not found');
       }
-    }, 150);
+    });
+  });
+
+  const realClose = httpServer.close.bind(httpServer);
+  httpServer.close = (cb) => {
+    Promise.resolve()
+      .then(() => vite?.close())
+      .catch(() => {})
+      .finally(() => realClose(cb));
+    return httpServer;
   };
 
-  function watchTree(dirToWatch) {
-    try {
-      watchers.push(fs.watch(dirToWatch, triggerReload));
-      for (const entry of fs.readdirSync(dirToWatch, { withFileTypes: true })) {
-        if (entry.isDirectory() && entry.name !== 'node_modules' && entry.name !== '.git') {
-          watchTree(path.join(dirToWatch, entry.name));
-        }
-      }
-    } catch {
-      // Ignore unreadable directories
-    }
-  }
-  watchTree(serveDir);
-
-  server.on('close', () => {
-    clearTimeout(reloadTimer);
-    for (const w of watchers) w.close();
-  });
-
   return new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(port, '127.0.0.1', () => {
-      const addr = server.address();
-      resolve({ server, serveDir, port: addr.port, url: `http://localhost:${addr.port}`, isLux: Boolean(luxParts) });
+    httpServer.once('error', (err) => {
+      Promise.resolve(vite?.close()).catch(() => {}).finally(() => reject(err));
+    });
+    httpServer.listen(port, '127.0.0.1', () => {
+      const addr = httpServer.address();
+      resolve({
+        server: httpServer,
+        vite,
+        serveDir,
+        port: addr.port,
+        url: `http://localhost:${addr.port}`,
+        isLux: Boolean(luxDiscovery),
+      });
     });
   });
 }
