@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { resolveLuxProject } from './lux.js';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -21,6 +22,74 @@ const LIVE_RELOAD_SNIPPET = `
 </script>
 `;
 
+function discoverLuxParts(rootDir) {
+  const aiuxPath = path.join(rootDir, 'aiux.json');
+  const aiuxJson = fs.existsSync(aiuxPath) ? JSON.parse(fs.readFileSync(aiuxPath, 'utf-8')) : null;
+  const srcDir = path.join(rootDir, aiuxJson?.srcDir || 'src/lux');
+  if (!fs.existsSync(srcDir)) return null;
+
+  const widgetsDir = path.join(srcDir, 'widgets');
+  const pagesDir = path.join(srcDir, 'pages');
+  const widgets = fs.existsSync(widgetsDir)
+    ? fs.readdirSync(widgetsDir).filter((d) => fs.existsSync(path.join(widgetsDir, d, 'index.js')))
+    : [];
+  const pages = fs.existsSync(pagesDir)
+    ? fs.readdirSync(pagesDir).filter((d) => fs.existsSync(path.join(pagesDir, d, 'page.js')))
+    : [];
+
+  if (!widgets.length && !pages.length) return null;
+  return { appName: aiuxJson?.name || path.basename(rootDir), srcDir, widgets, pages };
+}
+
+function renderLuxShellHtml(rootDir, parts, { kind, name }) {
+  const resolved = resolveLuxProject(rootDir, kind === 'page' ? { page: name } : { widget: name });
+  const navItems = [
+    ...parts.widgets.map((w) => ({ kind: 'widget', name: w, href: `/?widget=${encodeURIComponent(w)}` })),
+    ...parts.pages.map((p) => ({ kind: 'page', name: p, href: `/?page=${encodeURIComponent(p)}` })),
+  ];
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${parts.appName} — ${name}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #f3f4f6; color: #111827; display: flex; min-height: 100vh; }
+    aside { width: 240px; background: #ffffff; border-right: 1px solid #e5e7eb; padding: 20px 14px; display: flex; flex-direction: column; gap: 6px; }
+    aside h2 { margin: 0 0 12px; font-size: 16px; padding: 0 10px; }
+    aside a { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; border-radius: 8px; text-decoration: none; color: #374151; font-size: 14px; }
+    aside a.active { background: #e5e7eb; font-weight: 600; color: #111827; }
+    aside .badge { font-size: 11px; color: #6b7280; background: #f3f4f6; padding: 2px 6px; border-radius: 999px; }
+    main { flex: 1; padding: 28px; overflow: auto; }
+    .card { background: #ffffff; border: 1px solid #e5e7eb; border-radius: 14px; padding: 20px; max-width: 960px; margin: 0 auto; }
+    ${resolved.styles}
+  </style>
+</head>
+<body>
+  <aside>
+    <h2>${parts.appName}</h2>
+    ${navItems
+      .map((item) => {
+        const active = item.kind === kind && item.name === name ? 'active' : '';
+        return `<a class="${active}" href="${item.href}"><span>${item.name}</span><span class="badge">${item.kind}</span></a>`;
+      })
+      .join('')}
+  </aside>
+  <main>
+    <div class="card">
+      ${resolved.bodyHtml}
+    </div>
+  </main>
+  <script type="module">
+${resolved.clientScript}
+  </script>
+  ${LIVE_RELOAD_SNIPPET}
+</body>
+</html>`;
+}
+
 export function resolveServeDir(dirPath) {
   const rootDir = path.resolve(String(dirPath || '.'));
   const candidates = [
@@ -30,17 +99,20 @@ export function resolveServeDir(dirPath) {
   ];
   const entry = candidates.find((p) => fs.existsSync(p));
   if (!entry) {
-    throw new Error(`No index.html found in ${rootDir}.`);
+    throw new Error(`No index.html or src/lux project found in ${rootDir}.`);
   }
   return path.dirname(entry);
 }
 
 export function startDevServer({ dir = '.', port = 3000 }) {
-  const serveDir = resolveServeDir(dir);
+  const rootDir = path.resolve(String(dir || '.'));
+  const luxParts = discoverLuxParts(rootDir);
+  const serveDir = luxParts ? luxParts.srcDir : resolveServeDir(rootDir);
   const clients = new Set();
 
   const server = http.createServer((req, res) => {
-    const urlPath = (req.url || '/').split('?')[0];
+    const parsedUrl = new URL(req.url || '/', 'http://localhost');
+    const urlPath = parsedUrl.pathname;
 
     if (urlPath === '/__jsn_aiux_reload') {
       res.writeHead(200, {
@@ -51,6 +123,18 @@ export function startDevServer({ dir = '.', port = 3000 }) {
       res.write(':\n\n');
       clients.add(res);
       req.on('close', () => clients.delete(res));
+      return;
+    }
+
+    if (luxParts && urlPath === '/') {
+      const currentParts = discoverLuxParts(rootDir) || luxParts;
+      const widgetParam = parsedUrl.searchParams.get('widget');
+      const pageParam = parsedUrl.searchParams.get('page');
+      const kind = pageParam ? 'page' : 'widget';
+      const name = pageParam || widgetParam || currentParts.widgets[0] || currentParts.pages[0];
+      const html = renderLuxShellHtml(rootDir, currentParts, { kind, name });
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(html);
       return;
     }
 
@@ -89,7 +173,7 @@ export function startDevServer({ dir = '.', port = 3000 }) {
     server.once('error', reject);
     server.listen(port, '127.0.0.1', () => {
       const addr = server.address();
-      resolve({ server, serveDir, port: addr.port, url: `http://localhost:${addr.port}` });
+      resolve({ server, serveDir, port: addr.port, url: `http://localhost:${addr.port}`, isLux: Boolean(luxParts) });
     });
   });
 }
