@@ -57,7 +57,7 @@ export function resolveBundle(dirPath) {
       if (!fs.existsSync(assetPath)) return match;
       const css = fs.readFileSync(assetPath, 'utf-8');
       inlinedAssets.push(path.relative(rootDir, assetPath));
-      return `<style>\n${css}\n</style>`;
+      return `<style>\n/*<![CDATA[*/\n${css}\n/*]]>*/\n</style>`;
     }
   );
 
@@ -71,8 +71,8 @@ export function resolveBundle(dirPath) {
       inlinedAssets.push(path.relative(rootDir, assetPath));
       const attrs = `${before} ${after}`.trim();
       const openTag = attrs ? `<script ${attrs}>` : '<script>';
-      const safeJs = js.replace(/<\/script>/gi, '<\\/script>');
-      return `${openTag}\n${safeJs}\n</script>`;
+      const safeJs = js.replace(/<\/script>/gi, '<\\/script>').replace(/\]\]>/g, ']]\\>');
+      return `${openTag}\n//<![CDATA[\n${safeJs}\n//]]>\n</script>`;
     }
   );
 
@@ -93,6 +93,16 @@ export function resolveBundle(dirPath) {
     description,
     bytes: Buffer.byteLength(html, 'utf-8'),
   };
+}
+
+/**
+ * Wrap HTML in a valid ServiceNow Jelly envelope for sys_ui_page (direct=true).
+ */
+export function wrapForJellyUiPage(html) {
+  const withoutDoctype = html.replace(/<!DOCTYPE\s+html\s*>/i, '').trim();
+  // Ensure void <meta> and <link> tags are self-closed for XML parsing
+  const xmlSafe = withoutDoctype.replace(/<(meta|link|input|br|hr)\b([^>]*?)(?<!\/)>/gi, '<$1$2 />');
+  return `<?xml version="1.0" encoding="utf-8" ?>\n<j:jelly trim="false" xmlns:j="jelly:core" xmlns:g="glide" xmlns:j2="null" xmlns:g2="null">\n${xmlSafe}\n</j:jelly>`;
 }
 
 export function planDeploy({ dir = '.', target = 'uipage', name, description }) {

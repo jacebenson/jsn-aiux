@@ -28,7 +28,7 @@ describe('jsn-aiux bundle', () => {
     assert.equal(bundle.defaultName, 'aiux_arcade');
     assert.equal(bundle.hasAiuxJson, true);
     assert.equal(bundle.inlinedAssets.length, 2);
-    assert.match(bundle.html, /<style>\nbody \{ color: white; \}\n<\/style>/);
+    assert.match(bundle.html, /<style>\n\/\*<!\[CDATA\[\*\/\nbody \{ color: white; \}\n\/\*\]\]>\*\/\n<\/style>/);
     assert.match(bundle.html, /<\\\/script>/);
     fs.rmSync(dir, { recursive: true, force: true });
   });

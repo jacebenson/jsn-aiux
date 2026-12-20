@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { wrapForJellyUiPage } from './bundle.js';
 
 function runJsn(args) {
   try {
@@ -53,7 +54,7 @@ export function deployViaJsn(plan, extraJsnFlags = []) {
   const keyField = isSp ? 'id' : 'name';
   const payload = isSp
     ? { id: plan.name, name: plan.name, template: plan.bundle.html }
-    : { name: plan.name, description: plan.description, direct: 'true', html: plan.bundle.html };
+    : { name: plan.name, description: plan.description, direct: 'true', html: wrapForJellyUiPage(plan.bundle.html) };
 
   const existing = runJsn([
     'records', 'list',
