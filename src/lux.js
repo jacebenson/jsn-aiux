@@ -66,19 +66,44 @@ export const navigate = (path) => { window.location.href = path; };
 export const getGlobalRouter = () => ({ navigate });
 
 export class ListDataManager {
-  static async fetch({ table = 'incident', query = '', limit = 20 } = {}) {
+  static async fetch({ table = 'incident', query = '', limit = 20, offset = 0, orderBy = 'number', orderDir = 'DESC' } = {}) {
+    const orderToken = (orderDir === 'ASC' ? 'ORDERBY' : 'ORDERBYDESC') + orderBy;
+    const fullQuery = query ? query + '^' + orderToken : orderToken;
     const params = new URLSearchParams({
       sysparm_display_value: 'all',
       sysparm_limit: String(limit),
+      sysparm_offset: String(offset),
+      sysparm_query: fullQuery,
     });
-    if (query) params.set('sysparm_query', query);
-    const res = await fetch('/api/now/table/' + encodeURIComponent(table) + '?' + params.toString());
-    if (!res.ok) return { records: [], total: 0 };
-    const json = await res.json();
+    const statsParams = new URLSearchParams({ sysparm_count: 'true' });
+    if (query) statsParams.set('sysparm_query', query);
+
+    const [tableRes, statsRes] = await Promise.all([
+      fetch('/api/now/table/' + encodeURIComponent(table) + '?' + params.toString()),
+      fetch('/api/now/stats/' + encodeURIComponent(table) + '?' + statsParams.toString()).catch(() => null),
+    ]);
+    if (!tableRes.ok) return { records: [], total: 0 };
+    const json = await tableRes.json();
     const records = Array.isArray(json?.result) ? json.result : [];
-    return { records, total: records.length };
+    let total = records.length;
+    if (statsRes && statsRes.ok) {
+      const statsJson = await statsRes.json().catch(() => null);
+      const count = Number(statsJson?.result?.stats?.count);
+      if (Number.isFinite(count)) total = count;
+    }
+    return { records, total };
   }
 }
+
+const ALL_COLUMNS = [
+  { key: 'number', label: 'Number' },
+  { key: 'opened_at', label: 'Opened' },
+  { key: 'short_description', label: 'Short description' },
+  { key: 'state', label: 'State' },
+  { key: 'priority', label: 'Priority' },
+  { key: 'assigned_to', label: 'Assigned to' },
+  { key: 'sys_updated_on', label: 'Updated' },
+];
 
 class AiuxListConnected extends LitElement {
   static properties = {
@@ -87,6 +112,13 @@ class AiuxListConnected extends LitElement {
     data: { type: Object },
     listOptions: { type: Object },
     _records: { type: Array, state: true },
+    _total: { type: Number, state: true },
+    _offset: { type: Number, state: true },
+    _limit: { type: Number, state: true },
+    _orderBy: { type: String, state: true },
+    _orderDir: { type: String, state: true },
+    _columns: { type: Array, state: true },
+    _showColPicker: { type: Boolean, state: true },
     _loading: { type: Boolean, state: true },
     _search: { type: String, state: true },
   };
@@ -96,6 +128,13 @@ class AiuxListConnected extends LitElement {
     this.table = 'incident';
     this.query = 'active=true';
     this._records = [];
+    this._total = 0;
+    this._offset = 0;
+    this._limit = 20;
+    this._orderBy = 'number';
+    this._orderDir = 'DESC';
+    this._columns = ['number', 'opened_at', 'short_description', 'state', 'priority'];
+    this._showColPicker = false;
     this._loading = false;
     this._search = '';
   }
@@ -103,15 +142,47 @@ class AiuxListConnected extends LitElement {
     super.connectedCallback();
     if (this.data?.records?.length) {
       this._records = this.data.records;
+      this._total = this.data.total ?? this.data.records.length;
     } else {
       await this._load();
     }
   }
   async _load() {
     this._loading = true;
-    const res = await ListDataManager.fetch({ table: this.table, query: this.query }).catch(() => ({ records: [] }));
+    const res = await ListDataManager.fetch({
+      table: this.table,
+      query: this.query,
+      limit: this._limit,
+      offset: this._offset,
+      orderBy: this._orderBy,
+      orderDir: this._orderDir,
+    }).catch(() => ({ records: [], total: 0 }));
     this._records = res.records || [];
+    this._total = res.total ?? this._records.length;
     this._loading = false;
+  }
+  _toggleSort(col) {
+    if (this._orderBy === col) {
+      this._orderDir = this._orderDir === 'DESC' ? 'ASC' : 'DESC';
+    } else {
+      this._orderBy = col;
+      this._orderDir = 'ASC';
+    }
+    this._offset = 0;
+    this._load();
+  }
+  _removeQueryTerm(idx) {
+    const terms = String(this.query || '').split('^').filter(Boolean);
+    terms.splice(idx, 1);
+    this.query = terms.join('^');
+    this._offset = 0;
+    this.dispatchEvent(new CustomEvent('aiux-list-connected:query-updated', { detail: { query: this.query }, bubbles: true, composed: true }));
+    this._load();
+  }
+  _toggleCol(key) {
+    this._columns = this._columns.includes(key)
+      ? this._columns.filter((c) => c !== key)
+      : [...this._columns, key];
   }
   _val(rec, field) {
     const f = rec?.[field];
@@ -123,48 +194,82 @@ class AiuxListConnected extends LitElement {
     const q = this._search.toLowerCase();
     const rows = this._records.filter((r) => {
       if (!q) return true;
-      return (this._val(r, 'number') + ' ' + this._val(r, 'short_description')).toLowerCase().includes(q);
+      return this._columns.some((c) => String(this._val(r, c)).toLowerCase().includes(q));
     });
+    const terms = String(this.query || '').split('^').filter((t) => t && !/^ORDERBY/i.test(t));
+    const activeCols = ALL_COLUMNS.filter((c) => this._columns.includes(c.key));
+    const startIdx = this._total === 0 ? 0 : this._offset + 1;
+    const endIdx = Math.min(this._offset + this._records.length, this._total);
+
     return html\`
       <div style="display:flex;flex-direction:column;gap:12px;">
         <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
           <div style="display:flex;align-items:center;gap:8px;">
-            <strong style="font-size:16px;">\${heading}</strong>
-            <span style="font-size:12px;padding:2px 8px;border-radius:999px;background:#e5e7eb;color:#374151;">\${rows.length}</span>
+            <strong style="font-size:17px;">\${heading}</strong>
+            <span style="font-size:12px;padding:2px 8px;border-radius:999px;background:rgba(148,163,184,.2);">\${this._total}</span>
           </div>
-          <div style="display:flex;gap:8px;align-items:center;">
-            <input type="search" placeholder="Filter..." .value=\${this._search} @input=\${(e) => { this._search = e.target.value; }} style="padding:6px 10px;border:1px solid #d1d5db;border-radius:8px;font-size:13px;" />
-            <button @click=\${() => this._load()} style="padding:6px 12px;border:1px solid #d1d5db;border-radius:8px;background:#fff;cursor:pointer;font-size:13px;">↻ Refresh</button>
+          <div style="display:flex;gap:8px;align-items:center;position:relative;">
+            <input type="search" placeholder="Search..." .value=\${this._search} @input=\${(e) => { this._search = e.target.value; }} style="padding:6px 10px;border:1px solid rgba(148,163,184,.35);border-radius:8px;background:transparent;color:inherit;font-size:13px;" />
+            <button @click=\${() => { this._showColPicker = !this._showColPicker; }} style="padding:6px 10px;border:1px solid rgba(148,163,184,.35);border-radius:8px;background:transparent;color:inherit;cursor:pointer;font-size:13px;">⚙ Columns</button>
+            <button @click=\${() => this._load()} style="padding:6px 10px;border:1px solid rgba(148,163,184,.35);border-radius:8px;background:transparent;color:inherit;cursor:pointer;font-size:13px;">↻ Refresh</button>
+            \${this._showColPicker ? html\`
+              <div style="position:absolute;right:0;top:38px;z-index:20;background:#1e293b;color:#f8fafc;border:1px solid #334155;border-radius:10px;padding:10px;min-width:180px;display:flex;flex-direction:column;gap:6px;box-shadow:0 10px 25px rgba(0,0,0,.35);">
+                \${ALL_COLUMNS.map((c) => html\`
+                  <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+                    <input type="checkbox" .checked=\${this._columns.includes(c.key)} @change=\${() => this._toggleCol(c.key)} />
+                    <span>\${c.label}</span>
+                  </label>
+                \`)}
+              </div>
+            \` : ''}
           </div>
         </div>
+
+        \${terms.length > 0 ? html\`
+          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+            \${terms.map((term, i) => html\`
+              <span style="display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:3px 10px;border-radius:999px;background:rgba(148,163,184,.18);border:1px solid rgba(148,163,184,.3);">
+                <span>\${term.replace(/=/g, ' is ')}</span>
+                <button @click=\${() => this._removeQueryTerm(i)} style="border:0;background:transparent;color:inherit;cursor:pointer;padding:0;font-size:12px;">✕</button>
+              </span>
+            \`)}
+          </div>
+        \` : ''}
+
         \${this._loading
-          ? html\`<div style="padding:20px;color:#6b7280;font-size:14px;">Loading \${this.table} records...</div>\`
+          ? html\`<div style="padding:20px;opacity:.7;font-size:14px;">Loading \${this.table} records...</div>\`
           : rows.length === 0
-            ? html\`<div style="padding:20px;color:#6b7280;font-size:14px;">No records found.</div>\`
+            ? html\`<div style="padding:20px;opacity:.7;font-size:14px;">No records found.</div>\`
             : html\`
-                <div style="overflow-x:auto;border:1px solid #e5e7eb;border-radius:10px;">
+                <div style="overflow-x:auto;border:1px solid rgba(148,163,184,.25);border-radius:10px;">
                   <table style="width:100%;border-collapse:collapse;font-size:13px;text-align:left;">
                     <thead>
-                      <tr style="background:#f9fafb;border-bottom:1px solid #e5e7eb;color:#4b5563;">
-                        <th style="padding:10px 12px;">Number</th>
-                        <th style="padding:10px 12px;">Short description</th>
-                        <th style="padding:10px 12px;">State</th>
-                        <th style="padding:10px 12px;">Priority</th>
-                        <th style="padding:10px 12px;">Updated</th>
+                      <tr style="border-bottom:1px solid rgba(148,163,184,.25);opacity:.85;">
+                        \${activeCols.map((c) => html\`
+                          <th @click=\${() => this._toggleSort(c.key)} style="padding:10px 12px;cursor:pointer;user-select:none;white-space:nowrap;">
+                            \${c.label} \${this._orderBy === c.key ? (this._orderDir === 'ASC' ? '↑' : '↓') : '↕'}
+                          </th>
+                        \`)}
                       </tr>
                     </thead>
                     <tbody>
                       \${rows.map((r) => html\`
-                        <tr style="border-bottom:1px solid #f3f4f6;">
-                          <td style="padding:10px 12px;font-weight:600;white-space:nowrap;">\${this._val(r, 'number')}</td>
-                          <td style="padding:10px 12px;">\${this._val(r, 'short_description')}</td>
-                          <td style="padding:10px 12px;white-space:nowrap;">\${this._val(r, 'state')}</td>
-                          <td style="padding:10px 12px;white-space:nowrap;">\${this._val(r, 'priority')}</td>
-                          <td style="padding:10px 12px;white-space:nowrap;color:#6b7280;">\${this._val(r, 'sys_updated_on')}</td>
+                        <tr style="border-bottom:1px solid rgba(148,163,184,.12);">
+                          \${activeCols.map((c) => c.key === 'number'
+                            ? html\`<td style="padding:10px 12px;font-weight:600;white-space:nowrap;"><a href="#\${this._val(r, 'sys_id')}" style="color:#38bdf8;text-decoration:none;">\${this._val(r, c.key)}</a></td>\`
+                            : html\`<td style="padding:10px 12px;">\${this._val(r, c.key)}</td>\`
+                          )}
                         </tr>
                       \`)}
                     </tbody>
                   </table>
+                </div>
+                <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;opacity:.8;padding-top:4px;">
+                  <span>Showing \${startIdx}–\${endIdx} of \${this._total}</span>
+                  <div style="display:flex;gap:6px;">
+                    <button ?disabled=\${this._offset === 0} @click=\${() => { this._offset = Math.max(0, this._offset - this._limit); this._load(); }} style="padding:4px 10px;border:1px solid rgba(148,163,184,.35);border-radius:6px;background:transparent;color:inherit;cursor:pointer;">← Prev</button>
+                    <button ?disabled=\${this._offset + this._limit >= this._total} @click=\${() => { this._offset += this._limit; this._load(); }} style="padding:4px 10px;border:1px solid rgba(148,163,184,.35);border-radius:6px;background:transparent;color:inherit;cursor:pointer;">Next →</button>
+                  </div>
                 </div>
               \`}
       </div>

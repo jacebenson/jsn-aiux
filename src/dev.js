@@ -105,14 +105,14 @@ async function renderLuxShellHtml(rootDir, parts, { kind, name }) {
   <title>${parts.appName} — ${name}</title>
   <style>
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #f3f4f6; color: #111827; display: flex; min-height: 100vh; }
-    aside { width: 240px; background: #ffffff; border-right: 1px solid #e5e7eb; padding: 20px 14px; display: flex; flex-direction: column; gap: 6px; }
+    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--color-surface-secondary, #0f172a); color: var(--color-text-primary, #f8fafc); display: flex; min-height: 100vh; }
+    aside { width: 240px; background: var(--color-surface-primary, #111827); border-right: 1px solid rgba(148,163,184,.2); padding: 20px 14px; display: flex; flex-direction: column; gap: 6px; }
     aside h2 { margin: 0 0 12px; font-size: 16px; padding: 0 10px; }
-    aside a { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; border-radius: 8px; text-decoration: none; color: #374151; font-size: 14px; }
-    aside a.active { background: #e5e7eb; font-weight: 600; color: #111827; }
-    aside .badge { font-size: 11px; color: #6b7280; background: #f3f4f6; padding: 2px 6px; border-radius: 999px; }
-    main { flex: 1; padding: 28px; overflow: auto; }
-    .card { background: #ffffff; border: 1px solid #e5e7eb; border-radius: 14px; padding: 20px; max-width: 960px; margin: 0 auto; }
+    aside a { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; border-radius: 8px; text-decoration: none; color: inherit; opacity: .8; font-size: 14px; }
+    aside a.active { background: rgba(148,163,184,.2); font-weight: 600; opacity: 1; }
+    aside .badge { font-size: 11px; opacity: .75; background: rgba(148,163,184,.18); padding: 2px 6px; border-radius: 999px; }
+    main { flex: 1; padding: 0; overflow: auto; }
+    .card { padding: 16px; max-width: 1200px; margin: 0 auto; }
     ${resolved.styles}
   </style>
 </head>
