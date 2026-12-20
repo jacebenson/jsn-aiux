@@ -3,6 +3,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { resolveLuxProject } from './lux.js';
+import { PREFERENCES_MODAL_HTML } from './preferences-modal.js';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -124,6 +125,7 @@ async function renderLuxShellHtml(rootDir, parts, { kind, name }) {
         return `<a class="${active}" href="${item.href}"><span>${item.name}</span><span class="badge">${item.kind}</span></a>`;
       })
       .join('')}
+    ${PREFERENCES_MODAL_HTML}
   </aside>
   <main>
     <div class="card">
