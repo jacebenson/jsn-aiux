@@ -49,6 +49,9 @@ export const decorators = {
   acl: noopDec,
   global: noopDec,
 };
+export const getSystemProperty = (_key, fallback = '') => fallback;
+export const sp = {};
+export const aiuxFetch = (...args) => fetch(...args);
 `;
 
 const AIUX_SHIM_SERVICES = `
@@ -58,6 +61,12 @@ export const navLayoutContext = {
   get() { return this._val; },
   set(v) { this._val = v; },
 };
+export const navigate = (path) => { window.location.href = path; };
+export const getGlobalRouter = () => ({ navigate });
+export class ListDataManager {
+  constructor() { this.records = []; }
+  async fetch() { return { records: [], total: 0 }; }
+}
 `;
 
 async function bundleLuxEntry(entryFile, rootDir) {

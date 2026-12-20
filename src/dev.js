@@ -153,14 +153,19 @@ export function startDevServer({ dir = '.', port = 3000 }) {
     }
 
     if (luxParts && urlPath === '/') {
-      const currentParts = discoverLuxParts(rootDir) || luxParts;
-      const widgetParam = parsedUrl.searchParams.get('widget');
-      const pageParam = parsedUrl.searchParams.get('page');
-      const kind = widgetParam ? 'widget' : (pageParam || currentParts.pages.length > 0 ? 'page' : 'widget');
-      const name = widgetParam || pageParam || (kind === 'page' ? (currentParts.pages.includes('home') ? 'home' : currentParts.pages[0]) : currentParts.widgets[0]);
-      const html = await renderLuxShellHtml(rootDir, currentParts, { kind, name });
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.end(html);
+      try {
+        const currentParts = discoverLuxParts(rootDir) || luxParts;
+        const widgetParam = parsedUrl.searchParams.get('widget');
+        const pageParam = parsedUrl.searchParams.get('page');
+        const kind = widgetParam ? 'widget' : (pageParam || currentParts.pages.length > 0 ? 'page' : 'widget');
+        const name = widgetParam || pageParam || (kind === 'page' ? (currentParts.pages.includes('home') ? 'home' : currentParts.pages[0]) : currentParts.widgets[0]);
+        const html = await renderLuxShellHtml(rootDir, currentParts, { kind, name });
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(html);
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end(`jsn-aiux dev build error:\n\n${err.message}`);
+      }
       return;
     }
 
