@@ -3,8 +3,20 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { convertServerScriptToSp, resolveLuxProject } from '../src/lux.js';
 import { startDevServer } from '../src/dev.js';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+function linkLit(dir) {
+  const nm = path.join(dir, 'node_modules');
+  fs.mkdirSync(nm, { recursive: true });
+  fs.symlinkSync(path.join(repoRoot, 'node_modules', 'lit'), path.join(nm, 'lit'), 'dir');
+  for (const pkg of ['@lit', '@lit-labs', 'lit-html', 'lit-element', '@types']) {
+    const src = path.join(repoRoot, 'node_modules', pkg);
+    if (fs.existsSync(src) && !fs.existsSync(path.join(nm, pkg))) fs.symlinkSync(src, path.join(nm, pkg), 'dir');
+  }
+}
 
 describe('lux project support', () => {
   it('converts server-script.js export default function to SP IIFE', () => {
@@ -17,6 +29,7 @@ describe('lux project support', () => {
 
   it('resolves a src/lux widget and its server-script.js', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jsn-aiux-lux-'));
+    linkLit(dir);
     fs.mkdirSync(path.join(dir, 'src/lux/widgets/hello-world'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'aiux.json'), JSON.stringify({ name: 'My Lux App', basename: 'my-lux-app', srcDir: 'src/lux' }));
     fs.writeFileSync(path.join(dir, 'now.config.json'), JSON.stringify({ scope: 'x_123_lux' }));

@@ -55,12 +55,30 @@ export async function resolveBundle(dirPath, options = {}) {
   const scriptChunks = [];
   const cssChunks = [];
 
+  const resolveLocalAsset = (ref, kind) => {
+    const clean = ref.split(/[?#]/)[0];
+    const assetPath = path.resolve(baseDir, clean.replace(/^\//, ''));
+    if (!fs.existsSync(assetPath)) {
+      throw new Error(`Unresolved local ${kind} "${ref}" in ${entryPath}. Build the artifact with all assets present.`);
+    }
+    return assetPath;
+  };
+
+  const remoteRef = (ref) => /^(https?:)?\/\//i.test(ref);
+  const rejectRemote = (ref, kind) => {
+    if (remoteRef(ref)) {
+      throw new Error(
+        `Unsupported external runtime dependency "${ref}" (${kind}) in ${entryPath}. Built artifacts must be self-contained; inline or bundle external resources.`
+      );
+    }
+  };
+
   let html = rawHtml.replace(
     /<link\b[^>]*rel=["']stylesheet["'][^>]*href=["']([^"']+)["'][^>]*\/?>/gi,
     (match, href) => {
-      if (/^(https?:)?\/\//i.test(href) || href.startsWith('data:')) return match;
-      const assetPath = path.resolve(baseDir, href.replace(/^\//, ''));
-      if (!fs.existsSync(assetPath)) return match;
+      rejectRemote(href, 'stylesheet');
+      if (href.startsWith('data:')) return match;
+      const assetPath = resolveLocalAsset(href, 'stylesheet');
       const css = fs.readFileSync(assetPath, 'utf-8');
       inlinedAssets.push(path.relative(rootDir, assetPath));
       cssChunks.push(css);
@@ -74,9 +92,9 @@ export async function resolveBundle(dirPath, options = {}) {
   const htmlWithoutLocalScripts = html.replace(
     /<script\b([^>]*)src=["']([^"']+)["']([^>]*)>\s*<\/script>/gi,
     (match, _before, src) => {
-      if (/^(https?:)?\/\//i.test(src) || src.startsWith('data:')) return match;
-      const assetPath = path.resolve(baseDir, src.replace(/^\//, ''));
-      if (!fs.existsSync(assetPath)) return match;
+      rejectRemote(src, 'script');
+      if (src.startsWith('data:')) return match;
+      const assetPath = resolveLocalAsset(src, 'script');
       const js = fs.readFileSync(assetPath, 'utf-8');
       inlinedAssets.push(path.relative(rootDir, assetPath));
       scriptChunks.push(js);
@@ -87,6 +105,32 @@ export async function resolveBundle(dirPath, options = {}) {
   const clientScript = scriptChunks.join('\n\n');
   const styles = cssChunks.join('\n\n');
 
+  // Honest extraction checks: anything still pointing at a local file would be
+  // lost when deployed into a single UI Page / SP widget record.
+  const localRef = /<(?:link|script)\b[^>]*(?:href|src)=["'](?!https?:|\/\/|data:|#)([^"']+)["'][^>]*>/i;
+  const leftoverLocal = htmlWithoutLocalScripts.match(localRef);
+  if (leftoverLocal) {
+    throw new Error(
+      `Unsupported local asset reference ${leftoverLocal[1]} in ${entryPath} (e.g. modulepreload/non-stylesheet link or script). Only local stylesheet links and module scripts are inlined.`
+    );
+  }
+  const remoteTag = /<(?:link|script)\b[^>]*(?:href|src)=["']((?:https?:)?\/\/[^"']+)["'][^>]*>/i;
+  const leftoverRemote = rawHtml.match(remoteTag);
+  if (leftoverRemote) {
+    throw new Error(`Unsupported external runtime dependency "${leftoverRemote[1]}" in ${entryPath}. Built artifacts must be self-contained.`);
+  }
+  const cssRefRegex = /url\(\s*(['"]?)(?!data:|https?:|\/\/|#)([^'")]+)\1\s*\)/i;
+  for (const css of cssChunks) {
+    const m = css.match(cssRefRegex);
+    if (m) {
+      throw new Error(`Unsupported unresolved asset URL "${m[2]}" in stylesheet of ${entryPath}. Inline assets (data: URL) before deploying.`);
+    }
+  }
+  const jsRef = clientScript.match(/(?:^|\n)\s*(?:import|export)\b[^;\n]*?\bfrom\s*["'](\.[^"']+)["']|(?:^|\n)\s*import\s*["'](\.[^"']+)["']/) || clientScript.match(/\bimport\s*\(\s*["'](\.[^"']+)["']\s*\)/);
+  if (jsRef) {
+    throw new Error(`Unsupported relative module import "${jsRef[1] || jsRef[2]}" in client script of ${entryPath}. Deploy a single self-contained bundle.`);
+  }
+
   // Extract inner <body> HTML (without local scripts/styles) for Service Portal widget templates.
   const bodyMatch = htmlWithoutLocalScripts.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i);
   const bodyHtml = (bodyMatch ? bodyMatch[1] : htmlWithoutLocalScripts).trim();
@@ -95,8 +139,7 @@ export async function resolveBundle(dirPath, options = {}) {
     /<script\b([^>]*)src=["']([^"']+)["']([^>]*)>\s*<\/script>/gi,
     (match, before, src, after) => {
       if (/^(https?:)?\/\//i.test(src) || src.startsWith('data:')) return match;
-      const assetPath = path.resolve(baseDir, src.replace(/^\//, ''));
-      if (!fs.existsSync(assetPath)) return match;
+      const assetPath = resolveLocalAsset(src, 'script');
       const js = fs.readFileSync(assetPath, 'utf-8');
       const attrs = `${before} ${after}`.trim();
       const openTag = attrs ? `<script ${attrs}>` : '<script>';
