@@ -42,6 +42,30 @@ function discoverLuxParts(rootDir) {
   return { appName: aiuxJson?.name || path.basename(rootDir), srcDir, widgets, pages };
 }
 
+function readRequestBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf-8')));
+    req.on('error', reject);
+  });
+}
+
+function proxyApiViaJsn(method, fullPath, body) {
+  const args = ['rest', fullPath, '--method', method, '--json'];
+  if (body && method !== 'GET' && method !== 'HEAD') {
+    args.push('--data', body);
+  }
+  const out = execFileSync('jsn', args, {
+    encoding: 'utf-8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    maxBuffer: 20 * 1024 * 1024,
+    timeout: 30000,
+  });
+  const parsed = JSON.parse(out);
+  return parsed?.data !== undefined ? parsed.data : parsed;
+}
+
 function evalServerDataViaJsn(spServerScript) {
   if (!spServerScript) return {};
   const marker = '__JSN_AIUX_DATA__';
@@ -149,6 +173,21 @@ export function startDevServer({ dir = '.', port = 3000 }) {
       res.write(':\n\n');
       clients.add(res);
       req.on('close', () => clients.delete(res));
+      return;
+    }
+
+    if (urlPath.startsWith('/api/')) {
+      try {
+        const body = await readRequestBody(req);
+        const fullPath = `${urlPath}${parsedUrl.search || ''}`;
+        const data = proxyApiViaJsn(req.method || 'GET', fullPath, body);
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify(data));
+      } catch (err) {
+        const raw = (err.stdout || err.stderr || err.message || '').toString().trim();
+        res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: raw }));
+      }
       return;
     }
 
