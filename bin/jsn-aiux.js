@@ -26,6 +26,8 @@ const { values, positionals } = parseArgs({
     target: { type: 'string', short: 't', default: 'uipage' },
     name: { type: 'string', short: 'n' },
     description: { type: 'string', short: 'd' },
+    widget: { type: 'string' },
+    page: { type: 'string' },
     port: { type: 'string', short: 'p', default: '3000' },
     'dry-run': { type: 'boolean', default: false },
     public: { type: 'boolean', default: false },
@@ -62,6 +64,8 @@ try {
     target: values.target,
     name: values.name,
     description: values.description,
+    widget: values.widget,
+    page: values.page,
   });
 
   if (values['dry-run']) {

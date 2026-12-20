@@ -126,7 +126,8 @@ export function deployViaJsn(plan, extraJsnFlags = [], options = {}) {
         ...(options.isPublic ? { public: 'true' } : {}),
         template: `<style>\n${spCss}\n</style>\n<div class="jsn-aiux-root">\n${plan.bundle.bodyHtml}\n</div>`,
         css: '',
-        client_script: wrapForSpWidgetClientScript(plan.name, plan.bundle.clientScript),
+        ...(plan.bundle.serverScript ? { script: plan.bundle.serverScript } : {}),
+        client_script: wrapForSpWidgetClientScript(plan.name, plan.bundle.clientScript, plan.bundle.tagName || null),
       }
     : {
         name: plan.name,

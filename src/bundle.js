@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveLuxProject } from './lux.js';
 
 export const VALID_TARGETS = ['uipage', 'spwidget', 'aiux'];
 
@@ -26,11 +27,14 @@ export function sanitizeName(raw) {
  * read aiux.json / package.json metadata, and inline local relative JS/CSS
  * into a self-contained HTML string.
  */
-export function resolveBundle(dirPath) {
+export function resolveBundle(dirPath, options = {}) {
   const rootDir = path.resolve(String(dirPath || '.'));
   if (!fs.existsSync(rootDir)) {
     throw new Error(`Directory not found: ${rootDir}`);
   }
+
+  const lux = resolveLuxProject(rootDir, options);
+  if (lux) return lux;
 
   const aiuxJson = readJsonIfExists(path.join(rootDir, 'aiux.json'));
   const pkgJson = readJsonIfExists(path.join(rootDir, 'package.json'));
@@ -129,11 +133,21 @@ export function resolveBundle(dirPath) {
  * so ServiceNow's server-side ES5 parser never rejects modern syntax, while loading
  * the UTF-8 bundle as a real <script type="module"> in the browser with a once-guard.
  */
-export function wrapForSpWidgetClientScript(name, js) {
+export function wrapForSpWidgetClientScript(name, js, tagName = null) {
   const guardKey = `__jsn_aiux_loaded_${sanitizeName(name)}`;
   const b64 = Buffer.from(String(js || ''), 'utf-8').toString('base64');
+  const bindData = tagName
+    ? [
+        '  var c = this;',
+        `  setTimeout(function() {`,
+        `    var el = document.querySelector("${tagName}");`,
+        '    if (el && c && c.data) el.data = c.data;',
+        '  }, 0);',
+      ]
+    : [];
   return [
     'api.controller = function() {',
+    ...bindData,
     `  if (window.${guardKey}) return;`,
     `  window.${guardKey} = true;`,
     `  var bin = atob("${b64}");`,
@@ -165,12 +179,12 @@ export function wrapForJellyUiPage(html) {
   return `<?xml version="1.0" encoding="utf-8" ?>\n<j:jelly trim="false" xmlns:j="jelly:core" xmlns:g="glide" xmlns:j2="null" xmlns:g2="null">\n${xmlSafe}\n</j:jelly>`;
 }
 
-export function planDeploy({ dir = '.', target = 'uipage', name, description }) {
+export function planDeploy({ dir = '.', target = 'uipage', name, description, widget, page }) {
   const normalizedTarget = String(target || 'uipage').toLowerCase();
   if (!VALID_TARGETS.includes(normalizedTarget)) {
     throw new Error(`Invalid --target "${target}". Expected one of: ${VALID_TARGETS.join(', ')}`);
   }
-  const bundle = resolveBundle(dir);
+  const bundle = resolveBundle(dir, { widget, page });
   const resolvedName = sanitizeName(name || bundle.defaultName);
   if (!resolvedName) {
     throw new Error('Could not determine a valid --name (1-40 chars of letters, digits, _).');
