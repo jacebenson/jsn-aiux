@@ -54,7 +54,13 @@ export function deployViaJsn(plan, extraJsnFlags = []) {
   const keyField = isSp ? 'id' : 'name';
   const payload = isSp
     ? { id: plan.name, name: plan.name, template: plan.bundle.html }
-    : { name: plan.name, description: plan.description, direct: 'true', html: wrapForJellyUiPage(plan.bundle.html) };
+    : {
+        name: plan.name,
+        description: plan.description,
+        direct: 'true',
+        html: wrapForJellyUiPage(plan.bundle.htmlWithoutLocalScripts),
+        client_script: plan.bundle.clientScript,
+      };
 
   const existing = runJsn([
     'records', 'list',

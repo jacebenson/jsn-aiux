@@ -48,6 +48,7 @@ export function resolveBundle(dirPath) {
   const baseDir = path.dirname(entryPath);
   const rawHtml = fs.readFileSync(entryPath, 'utf-8');
   const inlinedAssets = [];
+  const scriptChunks = [];
 
   let html = rawHtml.replace(
     /<link\b[^>]*rel=["']stylesheet["'][^>]*href=["']([^"']+)["'][^>]*\/?>/gi,
@@ -61,6 +62,24 @@ export function resolveBundle(dirPath) {
     }
   );
 
+  // Extract local <script src="..."> into clientScript (for sys_ui_page.client_script,
+  // avoiding Jelly XML escaping and ${...} JEXL interpolation) while also keeping
+  // a single-file inlinedHtml variant for targets that don't have a separate script field.
+  const htmlWithoutLocalScripts = html.replace(
+    /<script\b([^>]*)src=["']([^"']+)["']([^>]*)>\s*<\/script>/gi,
+    (match, _before, src) => {
+      if (/^(https?:)?\/\//i.test(src) || src.startsWith('data:')) return match;
+      const assetPath = path.resolve(baseDir, src.replace(/^\//, ''));
+      if (!fs.existsSync(assetPath)) return match;
+      const js = fs.readFileSync(assetPath, 'utf-8');
+      inlinedAssets.push(path.relative(rootDir, assetPath));
+      scriptChunks.push(js);
+      return '';
+    }
+  );
+
+  const clientScript = scriptChunks.join('\n\n');
+
   html = html.replace(
     /<script\b([^>]*)src=["']([^"']+)["']([^>]*)>\s*<\/script>/gi,
     (match, before, src, after) => {
@@ -68,11 +87,10 @@ export function resolveBundle(dirPath) {
       const assetPath = path.resolve(baseDir, src.replace(/^\//, ''));
       if (!fs.existsSync(assetPath)) return match;
       const js = fs.readFileSync(assetPath, 'utf-8');
-      inlinedAssets.push(path.relative(rootDir, assetPath));
       const attrs = `${before} ${after}`.trim();
       const openTag = attrs ? `<script ${attrs}>` : '<script>';
-      const safeJs = js.replace(/<\/script>/gi, '<\\/script>').replace(/\]\]>/g, ']]\\>');
-      return `${openTag}\n//<![CDATA[\n${safeJs}\n//]]>\n</script>`;
+      const safeJs = js.replace(/<\/script>/gi, '<\\/script>');
+      return `${openTag}\n${safeJs}\n</script>`;
     }
   );
 
@@ -87,6 +105,8 @@ export function resolveBundle(dirPath) {
     rootDir,
     entryPath,
     html,
+    htmlWithoutLocalScripts,
+    clientScript,
     inlinedAssets,
     hasAiuxJson: Boolean(aiuxJson),
     defaultName,
