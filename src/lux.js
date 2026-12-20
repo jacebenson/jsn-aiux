@@ -130,10 +130,10 @@ export async function resolveLuxProject(dirPath, { widget, page } = {}) {
   const pagesDir = path.join(srcDir, 'pages');
 
   const widgets = fs.existsSync(widgetsDir)
-    ? fs.readdirSync(widgetsDir).filter((d) => fs.existsSync(path.join(widgetsDir, d, 'index.js')))
+    ? fs.readdirSync(widgetsDir).filter((d) => !d.startsWith('.') && fs.existsSync(path.join(widgetsDir, d, 'index.js')))
     : [];
   const pages = fs.existsSync(pagesDir)
-    ? fs.readdirSync(pagesDir).filter((d) => fs.existsSync(path.join(pagesDir, d, 'page.js')))
+    ? fs.readdirSync(pagesDir).filter((d) => !d.startsWith('.') && fs.existsSync(path.join(pagesDir, d, 'page.js')))
     : [];
 
   if (!widgets.length && !pages.length) return null;
