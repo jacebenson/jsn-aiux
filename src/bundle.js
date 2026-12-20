@@ -116,6 +116,13 @@ export function resolveBundle(dirPath) {
 }
 
 /**
+ * Escape JS template literal `${` so ServiceNow Jelly/JEXL doesn't evaluate it.
+ */
+export function escapeJellyJexl(code) {
+  return String(code || '').replace(/\$\{/g, '$$$${');
+}
+
+/**
  * Wrap HTML in a valid ServiceNow Jelly envelope for sys_ui_page (direct=true).
  */
 export function wrapForJellyUiPage(html) {

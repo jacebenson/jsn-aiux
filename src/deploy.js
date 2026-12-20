@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { wrapForJellyUiPage } from './bundle.js';
+import { wrapForJellyUiPage, escapeJellyJexl } from './bundle.js';
 
 function runJsn(args) {
   try {
@@ -59,7 +59,7 @@ export function deployViaJsn(plan, extraJsnFlags = []) {
         description: plan.description,
         direct: 'true',
         html: wrapForJellyUiPage(plan.bundle.htmlWithoutLocalScripts),
-        client_script: plan.bundle.clientScript,
+        client_script: escapeJellyJexl(plan.bundle.clientScript),
       };
 
   const existing = runJsn([
