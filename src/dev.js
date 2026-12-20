@@ -187,13 +187,35 @@ export function startDevServer({ dir = '.', port = 3000 }) {
     }
   });
 
-  const watcher = fs.watch(serveDir, { recursive: true }, () => {
-    for (const client of clients) {
-      client.write('data: reload\n\n');
-    }
-  });
+  const watchers = [];
+  let reloadTimer = null;
+  const triggerReload = () => {
+    clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(() => {
+      for (const client of clients) {
+        client.write('data: reload\n\n');
+      }
+    }, 150);
+  };
 
-  server.on('close', () => watcher.close());
+  function watchTree(dirToWatch) {
+    try {
+      watchers.push(fs.watch(dirToWatch, triggerReload));
+      for (const entry of fs.readdirSync(dirToWatch, { withFileTypes: true })) {
+        if (entry.isDirectory() && entry.name !== 'node_modules' && entry.name !== '.git') {
+          watchTree(path.join(dirToWatch, entry.name));
+        }
+      }
+    } catch {
+      // Ignore unreadable directories
+    }
+  }
+  watchTree(serveDir);
+
+  server.on('close', () => {
+    clearTimeout(reloadTimer);
+    for (const w of watchers) w.close();
+  });
 
   return new Promise((resolve, reject) => {
     server.once('error', reject);
