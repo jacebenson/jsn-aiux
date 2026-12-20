@@ -119,6 +119,10 @@ class AiuxListConnected extends LitElement {
     _orderDir: { type: String, state: true },
     _columns: { type: Array, state: true },
     _showColPicker: { type: Boolean, state: true },
+    _showFilter: { type: Boolean, state: true },
+    _condField: { type: String, state: true },
+    _condOp: { type: String, state: true },
+    _condVal: { type: String, state: true },
     _loading: { type: Boolean, state: true },
     _search: { type: String, state: true },
   };
@@ -135,6 +139,10 @@ class AiuxListConnected extends LitElement {
     this._orderDir = 'DESC';
     this._columns = ['number', 'opened_at', 'short_description', 'state', 'priority'];
     this._showColPicker = false;
+    this._showFilter = false;
+    this._condField = 'priority';
+    this._condOp = '=';
+    this._condVal = '1';
     this._loading = false;
     this._search = '';
   }
@@ -179,6 +187,22 @@ class AiuxListConnected extends LitElement {
     this.dispatchEvent(new CustomEvent('aiux-list-connected:query-updated', { detail: { query: this.query }, bubbles: true, composed: true }));
     this._load();
   }
+  _addCondition() {
+    if (!this._condField || this._condVal === '') return;
+    const expr = this._condField + this._condOp + this._condVal;
+    const terms = String(this.query || '').split('^').filter(Boolean);
+    terms.push(expr);
+    this.query = terms.join('^');
+    this._offset = 0;
+    this.dispatchEvent(new CustomEvent('aiux-list-connected:query-updated', { detail: { query: this.query }, bubbles: true, composed: true }));
+    this._load();
+  }
+  _clearConditions() {
+    this.query = '';
+    this._offset = 0;
+    this.dispatchEvent(new CustomEvent('aiux-list-connected:query-updated', { detail: { query: '' }, bubbles: true, composed: true }));
+    this._load();
+  }
   _toggleCol(key) {
     this._columns = this._columns.includes(key)
       ? this._columns.filter((c) => c !== key)
@@ -210,6 +234,7 @@ class AiuxListConnected extends LitElement {
           </div>
           <div style="display:flex;gap:8px;align-items:center;position:relative;">
             <input type="search" placeholder="Search..." .value=\${this._search} @input=\${(e) => { this._search = e.target.value; }} style="padding:6px 10px;border:1px solid rgba(148,163,184,.35);border-radius:8px;background:transparent;color:inherit;font-size:13px;" />
+            <button @click=\${() => { this._showFilter = !this._showFilter; }} style="padding:6px 10px;border:1px solid rgba(148,163,184,.35);border-radius:8px;background:\${this._showFilter ? 'rgba(56,189,248,.2)' : 'transparent'};color:inherit;cursor:pointer;font-size:13px;">▽ Filter</button>
             <button @click=\${() => { this._showColPicker = !this._showColPicker; }} style="padding:6px 10px;border:1px solid rgba(148,163,184,.35);border-radius:8px;background:transparent;color:inherit;cursor:pointer;font-size:13px;">⚙ Columns</button>
             <button @click=\${() => this._load()} style="padding:6px 10px;border:1px solid rgba(148,163,184,.35);border-radius:8px;background:transparent;color:inherit;cursor:pointer;font-size:13px;">↻ Refresh</button>
             \${this._showColPicker ? html\`
@@ -224,6 +249,27 @@ class AiuxListConnected extends LitElement {
             \` : ''}
           </div>
         </div>
+
+        \${this._showFilter ? html\`
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px;border:1px solid rgba(148,163,184,.25);border-radius:10px;background:rgba(15,23,42,.35);">
+            <select .value=\${this._condField} @change=\${(e) => { this._condField = e.target.value; }} style="padding:6px 8px;border:1px solid rgba(148,163,184,.35);border-radius:6px;background:#1e293b;color:#f8fafc;font-size:13px;">
+              <option value="active">Active</option>
+              <option value="priority">Priority</option>
+              <option value="state">State</option>
+              <option value="number">Number</option>
+              <option value="short_description">Short description</option>
+            </select>
+            <select .value=\${this._condOp} @change=\${(e) => { this._condOp = e.target.value; }} style="padding:6px 8px;border:1px solid rgba(148,163,184,.35);border-radius:6px;background:#1e293b;color:#f8fafc;font-size:13px;">
+              <option value="=">is</option>
+              <option value="!=">is not</option>
+              <option value="LIKE">contains</option>
+              <option value="STARTSWITH">starts with</option>
+            </select>
+            <input type="text" placeholder="Value" .value=\${this._condVal} @input=\${(e) => { this._condVal = e.target.value; }} @keydown=\${(e) => { if (e.key === 'Enter') this._addCondition(); }} style="padding:6px 10px;border:1px solid rgba(148,163,184,.35);border-radius:6px;background:transparent;color:inherit;font-size:13px;min-width:140px;" />
+            <button @click=\${() => this._addCondition()} style="padding:6px 12px;border:0;border-radius:6px;background:#38bdf8;color:#0f172a;font-weight:600;cursor:pointer;font-size:13px;">Run</button>
+            <button @click=\${() => this._clearConditions()} style="padding:6px 10px;border:1px solid rgba(148,163,184,.35);border-radius:6px;background:transparent;color:inherit;cursor:pointer;font-size:13px;">Clear All</button>
+          </div>
+        \` : ''}
 
         \${terms.length > 0 ? html\`
           <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
