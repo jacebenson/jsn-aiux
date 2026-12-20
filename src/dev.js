@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { resolveLuxProject } from './lux.js';
 
 const MIME = {
@@ -41,8 +42,31 @@ function discoverLuxParts(rootDir) {
   return { appName: aiuxJson?.name || path.basename(rootDir), srcDir, widgets, pages };
 }
 
+function evalServerDataViaJsn(spServerScript) {
+  if (!spServerScript) return {};
+  const marker = '__JSN_AIUX_DATA__';
+  const script = `var data = {}; var options = {}; var input = {};\n${spServerScript}\ngs.print('${marker}' + JSON.stringify(data));`;
+  try {
+    const out = execFileSync('jsn', ['eval', script, '--json'], {
+      encoding: 'utf-8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 15000,
+    });
+    const parsed = JSON.parse(out);
+    const text = String(parsed?.data?.output || parsed?.output || out);
+    const idx = text.indexOf(marker);
+    if (idx === -1) return {};
+    const line = text.slice(idx + marker.length).split('\n')[0].trim();
+    return JSON.parse(line);
+  } catch {
+    return {};
+  }
+}
+
 function renderLuxShellHtml(rootDir, parts, { kind, name }) {
   const resolved = resolveLuxProject(rootDir, kind === 'page' ? { page: name } : { widget: name });
+  const initialData = resolved.hasServerScript ? evalServerDataViaJsn(resolved.serverScript) : {};
+  const safeInitialDataJson = JSON.stringify(initialData).replace(/<\/script>/gi, '<\\/script>');
   const navItems = [
     ...parts.widgets.map((w) => ({ kind: 'widget', name: w, href: `/?widget=${encodeURIComponent(w)}` })),
     ...parts.pages.map((p) => ({ kind: 'page', name: p, href: `/?page=${encodeURIComponent(p)}` })),
@@ -84,6 +108,8 @@ function renderLuxShellHtml(rootDir, parts, { kind, name }) {
   </main>
   <script type="module">
 ${resolved.clientScript}
+    const el = document.querySelector('${resolved.tagName}');
+    if (el) el.data = ${safeInitialDataJson};
   </script>
   ${LIVE_RELOAD_SNIPPET}
 </body>
